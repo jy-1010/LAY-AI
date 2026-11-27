@@ -888,7 +888,7 @@ int Game::UpgradeCost(Upgrade u) const
 bool Game::CanBuy(Upgrade u) const
 {
     const int cost = UpgradeCost(u);
-    return cost >= 0 && bolts_ >= cost;
+    return cost >= 0 && bolts_ >= cost && IsUpgradeAvailable(u);
 }
 
 bool Game::BuyUpgrade(Upgrade u)
@@ -930,13 +930,45 @@ int Game::CargoCapacity() const
 {
     return cfg::kCargoCapacity + upgradeLevel_[(int)Upgrade::CargoCapacity] * cfg::upgrade::kCargoCapacityStep;
 }
+// 追加車両の強化は、その車両を買ってからでないと買えない
+bool Game::IsUpgradeAvailable(Upgrade u) const
+{
+    const Upgrade needs = kUpgradeInfo[(int)u].needs;
+    return needs == Upgrade::Count || upgradeLevel_[(int)needs] > 0;
+}
+float Game::CollectorRadius() const
+{
+    return cfg::kCollectorRadius + (float)upgradeLevel_[(int)Upgrade::CollectorRange] * cfg::upgrade::kCollectorRangeStep;
+}
+float Game::MinerRadius() const
+{
+    return cfg::kMinerRadius + (float)upgradeLevel_[(int)Upgrade::MinerRange] * cfg::upgrade::kMinerRangeStep;
+}
+float Game::DynamiteSeconds() const
+{
+    // 速さが +25% / レベル → 時間は その逆数
+    return cfg::kDynamiteSeconds / (cfg::upgrade::kBaseMultiplier
+                                    + (float)upgradeLevel_[(int)Upgrade::DynamiteSpeed] * cfg::upgrade::kDynamiteSpeedStep);
+}
+int Game::DynamitePerCraft() const
+{
+    return 1 + upgradeLevel_[(int)Upgrade::DynamiteCount] * cfg::upgrade::kDynamiteCountStep;
+}
+int Game::DynamiteCapacity() const
+{
+    return cfg::kDynamiteCapacity + upgradeLevel_[(int)Upgrade::DynamiteCount] * cfg::upgrade::kDynamiteCapacityStep;
+}
+int Game::BlastRadius() const
+{
+    return cfg::kBlastRadius + upgradeLevel_[(int)Upgrade::BlastRange] * cfg::upgrade::kBlastRadiusStep;
+}
 float Game::CraftProgress() const
 {
     return craftTimer_ / CraftSeconds();
 }
 float Game::DynamiteProgress() const
 {
-    return dynamiteTimer_ / cfg::kDynamiteSeconds;
+    return dynamiteTimer_ / DynamiteSeconds();
 }
 // TRAIN BRAKE: 1レベルごとに速度が下がる。下がりすぎないよう下限がある
 float Game::BrakeMultiplier() const
@@ -961,15 +993,17 @@ void Game::TakeDynamite(Player& p)
     Emit(GameEvent::Pickup);
 }
 
-// 爆発: 爆心と、その上下左右の 壊れない岩 を壊す
+// 爆発: 爆心から BlastRadius() マス以内 (上下左右に数えたひし形) の 壊れない岩 を壊す
 void Game::Explode(IVec2 c)
 {
-    auto blast = [&](IVec2 cell) {
+    const int radius = BlastRadius();
+    for (int dz = -radius; dz <= radius; ++dz)
+    for (int dx = -radius; dx <= radius; ++dx) {
+        if (std::abs(dx) + std::abs(dz) > radius) continue;
+        const IVec2 cell = { c.x + dx, c.z + dz };
         if (InBounds(cell) && map_[cell.z][cell.x] == Tile::HardRock) map_[cell.z][cell.x] = Tile::Grass;
-    };
-    blast(c);
-    for (const IVec2& d : kNeighbors) blast({ c.x + d.x, c.z + d.z });
-    explosions_.push_back({ c, 0.0f });
+    }
+    explosions_.push_back({ c, 0.0f, radius });
     Emit(GameEvent::Explosion);
 }
 
@@ -1013,7 +1047,8 @@ void Game::RunCollector(const CarBox& car, float dt)
     if (collectTimer_ < cfg::kCollectInterval) return;
     collectTimer_ = 0.0f;
 
-    const float r2 = cfg::kCollectorRadius * cfg::kCollectorRadius;
+    const float radius = CollectorRadius();                          // 強化で広がる
+    const float r2 = radius * radius;
     bool any = false;
 
     for (size_t i = 0; i < groundItems_.size(); ) {                  // 落ちている 木・鉄 (積載量の範囲で)
@@ -1050,8 +1085,9 @@ void Game::RunMiner(const CarBox& car, float dt)
     if (mineTimer_ < cfg::kMineInterval) return;
     mineTimer_ = 0.0f;
 
-    const float r2 = cfg::kMinerRadius * cfg::kMinerRadius;
-    const int range = (int)ceilf(cfg::kMinerRadius);
+    const float radius = MinerRadius();                              // 強化で広がる
+    const float r2 = radius * radius;
+    const int range = (int)ceilf(radius);
     const int baseX = (int)floorf(car.x + cfg::kHalf), baseZ = (int)floorf(car.z + cfg::kHalf);
     IVec2 best = { -1, -1 };
     float bestD2 = std::numeric_limits<float>::max();
@@ -1075,16 +1111,17 @@ void Game::RunMiner(const CarBox& car, float dt)
     Emit(GameEvent::Harvest);
 }
 
-// ダイナマイト作成車両: 貨物車両の 木 と 鉄 から、一定時間ごとにダイナマイトを1本作る
+// ダイナマイト作成車両: 貨物車両の 木 と 鉄 から、一定時間ごとにダイナマイトを作る
+//   1回で DynamitePerCraft() 本できる (強化で増える)。材料は 1回ぶん (木1 + 鉄2) だけ使う
 void Game::RunDynamiteCrafter(float dt)
 {
-    if (cargoWood_ >= cfg::kDynamiteWood && cargoIron_ >= cfg::kDynamiteIron && dynamiteStock_ < cfg::kDynamiteCapacity) {
+    if (cargoWood_ >= cfg::kDynamiteWood && cargoIron_ >= cfg::kDynamiteIron && dynamiteStock_ < DynamiteCapacity()) {
         dynamiteTimer_ += dt;
-        if (dynamiteTimer_ >= cfg::kDynamiteSeconds) {
+        if (dynamiteTimer_ >= DynamiteSeconds()) {
             dynamiteTimer_ = 0.0f;
             cargoWood_ -= cfg::kDynamiteWood;
             cargoIron_ -= cfg::kDynamiteIron;
-            ++dynamiteStock_;
+            dynamiteStock_ = std::min(dynamiteStock_ + DynamitePerCraft(), DynamiteCapacity());
             Emit(GameEvent::Craft);
         }
     } else {
@@ -1449,11 +1486,15 @@ void Game::DrawTrain(GamePainter& p) const
 
         case Wagon::Dynamite:                                                // ダイナマイトの束 + 進行バー
             wagonBody(vis::kDynamiteWagonColor);
-            for (int k = 0; k < std::min(dynamiteStock_, cfg::kDynamiteCapacity); ++k)
-                for (float side : { -vis::kDynamiteStickOffsetX, vis::kDynamiteStickOffsetX })
-                    p.Cube(Xf(vis::kDynamiteStickWidth, vis::kDynamiteStickWidth, vis::kDynamiteStickLength,
-                              side, vis::kDynamiteStickY, vis::kCargoZStart + vis::kDynamiteStickStep * k,
-                              yaw, x, 0, z), vis::kDynamiteColor);
+            {
+                // 初期の積載量で並べた時の長さに収まるよう、積載量が増えたら間隔を詰める
+                const float step = vis::kDynamiteStickStep * (float)cfg::kDynamiteCapacity / (float)std::max(DynamiteCapacity(), cfg::kDynamiteCapacity);
+                for (int k = 0; k < std::min(dynamiteStock_, DynamiteCapacity()); ++k)
+                    for (float side : { -vis::kDynamiteStickOffsetX, vis::kDynamiteStickOffsetX })
+                        p.Cube(Xf(vis::kDynamiteStickWidth, vis::kDynamiteStickWidth, vis::kDynamiteStickLength,
+                                  side, vis::kDynamiteStickY, vis::kCargoZStart + step * (float)k,
+                                  yaw, x, 0, z), vis::kDynamiteColor);
+            }
             progressBar(DynamiteProgress());
             break;
         }
@@ -1578,12 +1619,13 @@ void Game::DrawCrystals(GamePainter& p) const
     }
 }
 
-// 爆発: 橙色の球が大きく膨らみながら、だんだん暗くなる
+// 爆発: 橙色の球が大きく膨らみながら、だんだん暗くなる (範囲が広いほど大きく膨らむ)
 void Game::DrawExplosions(GamePainter& p) const
 {
     for (const Explosion& e : explosions_) {
         const float t = std::min(e.age / cfg::kExplosionSeconds, 1.0f);              // 0..1
-        const float size = vis::kExplosionStartSize + (vis::kExplosionEndSize - vis::kExplosionStartSize) * t;
+        const float endSize = vis::kExplosionEndSize + (float)(e.radius - cfg::kBlastRadius) * vis::kExplosionRadiusGrow;
+        const float size = vis::kExplosionStartSize + (endSize - vis::kExplosionStartSize) * t;
         const float dim = cfg::upgrade::kBaseMultiplier - t * cfg::kHalf;           // 終わりに近づくほど暗く
         const cfg::Rgb c = { vis::kExplosionColor.r * dim, vis::kExplosionColor.g * dim, vis::kExplosionColor.b * dim };
         p.Sphere(Xf(size, size, size, 0, vis::kExplosionY, 0, 0, (float)e.cell.x, 0, (float)e.cell.z), c);

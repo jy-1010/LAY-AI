@@ -33,7 +33,7 @@ constexpr unsigned kSwapChainBuffers = 1;  // スワップチェーンのバッ�
 constexpr unsigned kVSyncInterval    = 1;  // Present の垂直同期間隔 (1 = 60Hz同期)
 
 // メッシュごとの最大インスタンス数 (バッファのサイズ。1フレームに描ける数の上限)
-constexpr unsigned kMaxCubeInstances    = 16384;  // 地面・幹・線路・列車・建物・UI文字 (UI の文字は 1ドット = 1個で、HUD だけで数千個になる)
+constexpr unsigned kMaxCubeInstances    = 65536;  // 地面・幹・線路・列車・建物・UI文字 (UI の文字は 1ドット(日本語は横の連なり) = 1個で、HUD だけで1万個を超える)
 constexpr unsigned kMaxSphereInstances  = 1024;   // 岩・頭・影
 constexpr unsigned kMaxPyramidInstances = 1024;   // 木の葉・屋根
 constexpr unsigned kMaxHexInstances     = 512;    // ボルトの頭
@@ -143,8 +143,8 @@ constexpr float kGoalRushMaxSpeed = 6.0f;     // 最高速 (マス/秒)
 // ============================ ゲームバランス =================================
 constexpr float kPlayerSpeed  = 5.0f;      // プレイヤーの移動速度 (マス/秒)
 constexpr float kPlayerRadius = 0.3f;      // 当たり判定の半径
-constexpr float kTrainStartSpeed = 0.01f;  // 列車の初速 (マス/秒)
-constexpr float kTrainAccel      = 0.003f; // 列車の加速 (マス/秒 毎秒)
+constexpr float kTrainStartSpeed = 0.30f;  // 列車の初速 (マス/秒)
+constexpr float kTrainAccel      = 0.006f; // 列車の加速 (マス/秒 毎秒)
 constexpr float kTrainMaxSpeed   = 0.85f;  // 列車の最高速
 constexpr float kWagonSpacing    = 1.1f;   // 車両どうしの間隔 (線路上のマス数)
 constexpr int   kWoodPerTrack    = 1;      // 線路1本に必要な木
@@ -171,6 +171,7 @@ constexpr int   kDynamiteIron     = 2;        //                        1本に�
 constexpr float kDynamiteSeconds  = 5.0f;     //                        1本を作る時間
 constexpr int   kDynamiteCapacity = 4;        //                        溜められる本数
 constexpr float kExplosionSeconds = 0.4f;     // 爆発の演出の長さ
+constexpr int   kBlastRadius      = 1;        // 爆発の範囲の初期値 (爆心から上下左右に何マスまで = ひし形)
 
 // アップグレード (ステージクリア後にボルトで購入。購入すると 全員のプレイヤー / 列車 に効く)
 namespace upgrade {
@@ -184,6 +185,12 @@ constexpr int   kTrackCapacityStep = 2;      // 列車: 線路の積載量 +2 / 
 constexpr int   kCargoCapacityStep = 10;     // 列車: 貨物の積載量 +10 / レベル (木・鉄それぞれ)
 constexpr float kBrakeStep         = 0.08f;  // 列車: 速度 -8% / レベル
 constexpr float kBrakeMinFactor    = 0.5f;   // 列車: ブレーキでも これ以下には遅くならない
+constexpr float kCollectorRangeStep = 0.5f;  // 自動回収車両: 回収範囲 +0.5マス / レベル
+constexpr float kMinerRangeStep     = 0.5f;  // 周囲採掘車両: 採掘範囲 +0.5マス / レベル
+constexpr float kDynamiteSpeedStep  = 0.25f; // ダイナマイト作成車両: 作る速さ +25% / レベル
+constexpr int   kDynamiteCountStep  = 1;     // ダイナマイト作成車両: 1回に作れる数 +1 / レベル (積載量も増える)
+constexpr int   kDynamiteCapacityStep = 2;   //                       積載量 +2 / レベル
+constexpr int   kBlastRadiusStep    = 1;     // ダイナマイト作成車両: 爆発範囲 +1マス / レベル
 }
 
 // プレイヤーの出現位置 (参加順)
@@ -341,6 +348,7 @@ constexpr float kCrystalBaseY = 0.55f, kCrystalSize = 0.30f, kCrystalHeight = 0.
 constexpr Rgb   kCrystalColor = { 0.35f, 0.90f, 1.00f };
 // --- 爆発 (ダイナマイト) ---
 constexpr float kExplosionStartSize = 0.6f, kExplosionEndSize = 2.6f, kExplosionY = 0.5f;
+constexpr float kExplosionRadiusGrow = 0.8f;   // 爆発範囲が 1マス広がるごとに 最後の大きさに足す量
 constexpr Rgb   kExplosionColor = { 1.00f, 0.60f, 0.15f };
 // --- プレイヤーが持っている物 (頭の上に積んで表示) ---
 constexpr float kHeldItemSize  = 0.24f;        // 木・鉄の立方体
@@ -442,6 +450,7 @@ namespace settings {
 constexpr bool kDefaultFullscreen = false;
 constexpr bool kDefaultVsync      = true;
 constexpr bool kDefaultShowFps    = false;
+constexpr int  kDefaultLanguage   = 1;        // 0 = English, 1 = 日本語
 constexpr int  kDefaultMasterVolume = 8;      // 0..audio::kVolumeSteps
 constexpr int  kDefaultMusicVolume  = 6;
 constexpr int  kDefaultSfxVolume    = 8;
@@ -450,6 +459,9 @@ constexpr unsigned kMinimizedSleepMs = 50;    // 最小化中の待ち時間 (CP
 
 // ============================ UI =============================================
 namespace ui {
+// 日本語の文字: 16x16 ドットの文字を、英語の 5x7 ドット文字と同じ高さになるよう縮めて描く
+constexpr int   kJpCellDots = 16;                       // 日本語の文字の一辺 (ドット)
+constexpr float kJpDotScale = 7.0f / 16.0f;             // 1ドットの大きさ = 英語の 1ドット × この倍率 (5x7 の高さ 7 に 16 ドットを収める)
 // UI は縦 kVirtualHeight の仮想座標で配置する (横幅は画面の縦横比で決まる)。
 // 画面サイズ (フルスクリーンなど) が変わっても、配置と文字の大きさは同じ比率で拡縮される
 constexpr float kVirtualHeight = 720.0f;
@@ -522,15 +534,16 @@ constexpr float kMenuTopY = 380, kMenuStep = 64, kMenuPx = 5;       // タイト
 constexpr float kPauseTitleY = 130, kPauseTitlePx = 12;             // 「PAUSED」
 constexpr float kPauseMenuTopY = 290;                               // ポーズのメニュー (間隔・大きさは kMenuStep / kMenuPx)
 constexpr float kPauseHintY = 600, kHintPx = 3;                     // 操作ヒント
-// 強化ショップ (プレイヤー / 列車 / 車両 の3区分。項目が多いので小さめの文字)
+// 強化ショップ (3ページ: プレイヤー / 車両強化 / 車両追加。上のタブを左右で切り替える)
 constexpr float kShopTitleY = 28, kShopTitlePx = 8;
 constexpr float kShopBoltsY = 92, kShopBoltsPx = 5;
-constexpr float kShopTopY = 140, kShopRowStep = 26;
-constexpr float kShopTextPx = 3, kShopHeaderPx = 3;
-constexpr float kShopPanelWidth = 860;                              // 項目を並べる幅 (画面中央に置く)
-constexpr float kShopBarOffset = 300, kShopCostOffset = 560;        // 左端から レベルバー / 値段 までの距離
+constexpr float kShopTabY = 138, kShopTabPx = 4, kShopTabGap = 40;
+constexpr float kShopTopY = 190, kShopRowStep = 32;
+constexpr float kShopTextPx = 3;
+constexpr float kShopPanelWidth = 900;                              // 項目を並べる幅 (画面中央に置く)
+constexpr float kShopBarOffset = 340, kShopCostOffset = 600;        // 左端から レベルバー / 値段 までの距離
 constexpr float kShopCellW = 18, kShopCellH = 18, kShopCellGap = 5; // レベルバーの1マス
-constexpr float kShopDescY = 605, kShopHintY = 655;
+constexpr float kShopDescY = 610, kShopHintY = 655;
 // キーコンフィグ画面
 constexpr float kKeyTitleY = 40, kKeyTitlePx = 9;
 constexpr float kKeyTabY = 130, kKeyTabPx = 4, kKeyTabGap = 40;     // 「KEYBOARD 1 / KEYBOARD 2 / GAMEPAD」の切替
@@ -540,7 +553,7 @@ constexpr float kKeyMessageY = 590, kKeyHintY = 650;
 constexpr float kKeyMessageSeconds = 1.5f;                          // 「そのキーは使えません」を出しておく時間
 // 設定画面
 constexpr float kSettingsTitleY = 60, kSettingsTitlePx = 10;
-constexpr float kSettingsTopY = 190, kSettingsRowStep = 58, kSettingsTextPx = 4;
+constexpr float kSettingsTopY = 160, kSettingsRowStep = 46, kSettingsTextPx = 4;
 constexpr float kSettingsPanelWidth = 820;                          // 項目を並べる幅 (画面中央に置く)
 constexpr float kSettingsValueOffset = 520;                         // 左端から値の列までの距離
 constexpr float kVolumeCellW = 24, kVolumeCellH = 26, kVolumeCellGap = 6;   // 音量バーの1マス

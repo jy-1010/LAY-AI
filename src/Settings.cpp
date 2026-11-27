@@ -11,6 +11,7 @@ const wchar_t* const kSectionAudio   = L"Audio";
 const wchar_t* const kKeyFullscreen  = L"Fullscreen";
 const wchar_t* const kKeyVsync       = L"VSync";
 const wchar_t* const kKeyShowFps     = L"ShowFps";
+const wchar_t* const kKeyLanguage    = L"Language";
 const wchar_t* const kKeyMaster      = L"MasterVolume";
 const wchar_t* const kKeyMusic       = L"MusicVolume";
 const wchar_t* const kKeySfx         = L"SfxVolume";
@@ -51,6 +52,10 @@ void Settings::Load(const std::wstring& path)
     fullscreen   = ReadInt(path, kSectionDisplay, kKeyFullscreen, fullscreen ? 1 : 0) != 0;
     vsync        = ReadInt(path, kSectionDisplay, kKeyVsync,      vsync ? 1 : 0)      != 0;
     showFps      = ReadInt(path, kSectionDisplay, kKeyShowFps,    showFps ? 1 : 0)    != 0;
+    {
+        const int lang = ReadInt(path, kSectionDisplay, kKeyLanguage, (int)language);
+        if (lang >= 0 && lang < (int)Language::Count) language = (Language)lang;
+    }
     masterVolume = ClampVolume(ReadInt(path, kSectionAudio, kKeyMaster, masterVolume));
     musicVolume  = ClampVolume(ReadInt(path, kSectionAudio, kKeyMusic,  musicVolume));
     sfxVolume    = ClampVolume(ReadInt(path, kSectionAudio, kKeySfx,    sfxVolume));
@@ -72,6 +77,7 @@ void Settings::Save(const std::wstring& path) const
     WriteInt(path, kSectionDisplay, kKeyFullscreen, fullscreen ? 1 : 0);
     WriteInt(path, kSectionDisplay, kKeyVsync,      vsync ? 1 : 0);
     WriteInt(path, kSectionDisplay, kKeyShowFps,    showFps ? 1 : 0);
+    WriteInt(path, kSectionDisplay, kKeyLanguage,   (int)language);
     WriteInt(path, kSectionAudio, kKeyMaster, masterVolume);
     WriteInt(path, kSectionAudio, kKeyMusic,  musicVolume);
     WriteInt(path, kSectionAudio, kKeySfx,    sfxVolume);

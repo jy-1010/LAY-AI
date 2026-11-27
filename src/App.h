@@ -67,7 +67,7 @@ private:
     void DrawResultUi(bool clear);
     void DrawShopUi();
     void DrawKeyConfigUi();
-    void DrawMenu(const char* const* items, int count, float topY);
+    void DrawMenu(const Str* items, int count, float topY);       // 縦に並べたメニュー (項目は文字列の ID)
     void DrawVolumeBar(float x, float y, int value, bool selected);
 
     HWND hwnd_ = nullptr;
@@ -103,11 +103,14 @@ private:
     float  fpsTimer_ = 0.0f, fps_ = 0.0f;
     int    fpsFrames_ = 0;
 
+    // 強化ショップ
+    int   shopPage_ = 0;                        // 0 = プレイヤー, 1 = 車両強化, 2 = 車両追加
+
     // キーコンフィグ
     int   keyPage_ = 0;                         // 0 = キーボード1, 1 = キーボード2, 2 = パッド
     bool  waitingKey_ = false;                  // 「次に押したキー / ボタンを割り当てる」待ち
     float keyMessageTimer_ = 0.0f;              // 「そのキーは使えません」を出している残り時間
-    const char* keyMessage_ = "";
+    Str   keyMessage_ = Str::KeyReserved;       // 出しているメッセージ
 
     std::wstring err_;
 };

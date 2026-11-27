@@ -1,6 +1,9 @@
 ﻿#include "App.h"
 #include "MeshGen.h"
+#include "Loc.h"
 #include <cmath>
+#include <cwchar>
+#include <vector>
 #include <cstdio>
 #include <algorithm>
 
@@ -10,31 +13,39 @@ namespace ui = cfg::ui;
 namespace {
 
 constexpr const wchar_t* kSettingsFileName = L"settings.ini";   // 設定の保存先 (exe と同じフォルダ)
-constexpr size_t kTextBufferSize = 128;                         // 文字列の作業用バッファ
+constexpr size_t kTextBufferSize = 192;                         // 文字列の作業用バッファ (文字数)
 
-// ---- メニューの項目 (表示文字列と、カーソル位置の番号を同じ並びで定義する) ----
-const char* const kTitleItems[] = { "START", "SETTINGS", "QUIT" };
+// ---- メニューの項目 (文字列の ID と、カーソル位置の番号を同じ並びで定義する) ----
+const Str kTitleItems[] = { Str::TitleStart, Str::CommonSettings, Str::TitleQuit };
 enum TitleItem { kTitleStart, kTitleSettings, kTitleQuit, kTitleItemCount };
 static_assert(sizeof(kTitleItems) / sizeof(kTitleItems[0]) == kTitleItemCount, "タイトルの項目数が合っていない");
 
-const char* const kPauseItems[] = { "RESUME", "RETRY STAGE", "SETTINGS", "QUIT TO TITLE" };
+const Str kPauseItems[] = { Str::PauseResume, Str::PauseRetry, Str::CommonSettings, Str::CommonQuitToTitle };
 enum PauseItem { kPauseResume, kPauseRetry, kPauseSettings, kPauseQuit, kPauseItemCount };
 static_assert(sizeof(kPauseItems) / sizeof(kPauseItems[0]) == kPauseItemCount, "ポーズの項目数が合っていない");
 
-// 強化ショップ: 強化の項目 (0 .. kUpgradeCount-1) の後ろに 操作の項目を並べる
-enum ShopRow { kShopRowStart = kUpgradeCount, kShopRowQuit, kShopRowCount };
-const char* const kShopActionLabels[] = { "START NEXT STAGE", "QUIT TO TITLE" };
-
-const char* const kRowLabels[] = { "FULLSCREEN", "VSYNC", "SHOW FPS", "MASTER VOLUME", "MUSIC VOLUME",
-                                   "SFX VOLUME", "KEY CONFIG", "RESET TO DEFAULTS", "BACK" };
-enum SettingsRow { kRowFullscreen, kRowVsync, kRowShowFps, kRowMaster, kRowMusic, kRowSfx,
+const Str kRowLabels[] = { Str::RowFullscreen, Str::RowVsync, Str::RowShowFps, Str::RowLanguage, Str::RowMaster,
+                           Str::RowMusic, Str::RowSfx, Str::RowKeyConfig, Str::RowReset, Str::CommonBack };
+enum SettingsRow { kRowFullscreen, kRowVsync, kRowShowFps, kRowLanguage, kRowMaster, kRowMusic, kRowSfx,
                    kRowKeyConfig, kRowReset, kRowBack, kRowCount };
-
-// キーコンフィグのページ (対象の入力)
-enum KeyPage { kKeyPageKeyboard1, kKeyPageKeyboard2, kKeyPagePad, kKeyPageCount };
-const char* const kKeyPageNames[] = { "KEYBOARD 1", "KEYBOARD 2", "GAMEPAD" };
-static_assert(sizeof(kKeyPageNames) / sizeof(kKeyPageNames[0]) == kKeyPageCount, "キーコンフィグのページ数が合っていない");
 static_assert(sizeof(kRowLabels) / sizeof(kRowLabels[0]) == kRowCount, "設定の項目数が合っていない");
+
+// キーコンフィグのページ (対象の入力) と、操作の名前
+enum KeyPage { kKeyPageKeyboard1, kKeyPageKeyboard2, kKeyPagePad, kKeyPageCount };
+const Str kKeyPageNames[] = { Str::PageKeyboard1, Str::PageKeyboard2, Str::PagePad };
+static_assert(sizeof(kKeyPageNames) / sizeof(kKeyPageNames[0]) == kKeyPageCount, "キーコンフィグのページ数が合っていない");
+const Str kKeyActionNames[kKeyActionCount] = { Str::KeyUp, Str::KeyDown, Str::KeyLeft, Str::KeyRight,
+                                               Str::KeyAction, Str::KeyPlace, Str::KeyDrop };
+
+// 強化ショップのページ名と、1ページぶんの強化の一覧
+const Str kShopPageNames[kShopPageCount] = { Str::ShopPagePlayers, Str::ShopPageWagonUpgrades, Str::ShopPageWagons };
+std::vector<Upgrade> ShopItems(int page)
+{
+    std::vector<Upgrade> items;
+    for (int i = 0; i < kUpgradeCount; ++i)
+        if (UpgradePage((Upgrade)i) == page) items.push_back((Upgrade)i);
+    return items;
+}
 
 // exe のあるフォルダ (末尾に \ を含む)
 std::wstring ExeDirectory()
@@ -58,35 +69,40 @@ std::wstring FindAsset(const wchar_t* relative)
     return dir + relative;                                    // 見つからなければエラー表示用に既定パスを返す
 }
 
-// 持ち物の表示名と色
-void ItemInfo(Item it, const char*& name, cfg::Rgb& color)
+// 持ち物の表示名 (文字列の ID) と色
+void ItemInfo(Item it, Str& name, cfg::Rgb& color)
 {
     switch (it) {
-    case Item::Wood:  name = "WOOD";  color = cfg::vis::kTrunkColor;     break;
-    case Item::Iron:  name = "IRON";  color = cfg::vis::kIronColor;      break;
-    case Item::Track: name = "TRACK"; color = cfg::vis::kTrackItemColor; break;
-    case Item::Dynamite: name = "DYNAMITE"; color = cfg::vis::kDynamiteColor; break;
-    default:          name = "EMPTY"; color = cfg::ui::kColorBarOff;     break;
+    case Item::Wood:     name = Str::ItemWood;     color = cfg::vis::kTrunkColor;     break;
+    case Item::Iron:     name = Str::ItemIron;     color = cfg::vis::kIronColor;      break;
+    case Item::Track:    name = Str::ItemTrack;    color = cfg::vis::kTrackItemColor; break;
+    case Item::Dynamite: name = Str::ItemDynamite; color = cfg::vis::kDynamiteColor;  break;
+    default:             name = Str::ItemEmpty;    color = cfg::ui::kColorBarOff;     break;
     }
 }
 
 // ショップで見せる、強化後の今の性能
-void CurrentValueText(const Game& g, Upgrade u, char* out, size_t size)
+void CurrentValueText(const Game& g, Upgrade u, wchar_t* out, size_t size)
 {
     const float percent = (float)cfg::kPercent;
     switch (u) {
-    case Upgrade::MoveSpeed:     snprintf(out, size, "x%.2f", g.MoveSpeedMultiplier());                      break;
-    case Upgrade::CarryCapacity: snprintf(out, size, "%d", g.CarryMax());                                    break;
-    case Upgrade::HarvestYield:  snprintf(out, size, "%d%%", (int)(g.YieldChance() * percent + cfg::kHalf)); break;
-    case Upgrade::SmashChance:   snprintf(out, size, "%d%%", (int)(g.SmashChance() * percent + cfg::kHalf)); break;
-    case Upgrade::CraftSpeed:    snprintf(out, size, "%.1fS", g.CraftSeconds());                             break;
-    case Upgrade::TrackCapacity: snprintf(out, size, "%d", g.CrafterCapacity());                             break;
-    case Upgrade::CargoCapacity: snprintf(out, size, "%d", g.CargoCapacity());                               break;
-    case Upgrade::TrainBrake:    snprintf(out, size, "SPEED x%.2f", g.BrakeMultiplier());                    break;
-    case Upgrade::CollectorWagon: snprintf(out, size, "%s", g.HasWagon(Wagon::Collector) ? "OWNED" : "NOT OWNED"); break;
-    case Upgrade::MinerWagon:     snprintf(out, size, "%s", g.HasWagon(Wagon::Miner)     ? "OWNED" : "NOT OWNED"); break;
-    case Upgrade::DynamiteWagon:  snprintf(out, size, "%s", g.HasWagon(Wagon::Dynamite)  ? "OWNED" : "NOT OWNED"); break;
-    default:                     out[0] = '\0';                                                             break;
+    case Upgrade::MoveSpeed:      swprintf_s(out, size, Tr(Str::NowMultiplier), g.MoveSpeedMultiplier());                  break;
+    case Upgrade::CarryCapacity:  swprintf_s(out, size, Tr(Str::NowCount),      g.CarryMax());                             break;
+    case Upgrade::HarvestYield:   swprintf_s(out, size, Tr(Str::NowPercent),    (int)(g.YieldChance() * percent + cfg::kHalf)); break;
+    case Upgrade::SmashChance:    swprintf_s(out, size, Tr(Str::NowPercent),    (int)(g.SmashChance() * percent + cfg::kHalf)); break;
+    case Upgrade::CraftSpeed:     swprintf_s(out, size, Tr(Str::NowSeconds),    g.CraftSeconds());                         break;
+    case Upgrade::TrackCapacity:  swprintf_s(out, size, Tr(Str::NowCount),      g.CrafterCapacity());                      break;
+    case Upgrade::CargoCapacity:  swprintf_s(out, size, Tr(Str::NowCount),      g.CargoCapacity());                        break;
+    case Upgrade::TrainBrake:     swprintf_s(out, size, Tr(Str::NowMultiplier), g.BrakeMultiplier());                      break;
+    case Upgrade::CollectorRange: swprintf_s(out, size, Tr(Str::NowRange),      g.CollectorRadius());                      break;
+    case Upgrade::MinerRange:     swprintf_s(out, size, Tr(Str::NowRange),      g.MinerRadius());                          break;
+    case Upgrade::DynamiteSpeed:  swprintf_s(out, size, Tr(Str::NowSeconds),    g.DynamiteSeconds());                      break;
+    case Upgrade::DynamiteCount:  swprintf_s(out, size, Tr(Str::NowCount),      g.DynamitePerCraft());                     break;
+    case Upgrade::BlastRange:     swprintf_s(out, size, Tr(Str::NowCount),      g.BlastRadius());                          break;
+    case Upgrade::CollectorWagon: swprintf_s(out, size, L"%ls", Tr(g.HasWagon(Wagon::Collector) ? Str::ShopOwned : Str::ShopNotOwned)); break;
+    case Upgrade::MinerWagon:     swprintf_s(out, size, L"%ls", Tr(g.HasWagon(Wagon::Miner)     ? Str::ShopOwned : Str::ShopNotOwned)); break;
+    case Upgrade::DynamiteWagon:  swprintf_s(out, size, L"%ls", Tr(g.HasWagon(Wagon::Dynamite)  ? Str::ShopOwned : Str::ShopNotOwned)); break;
+    default:                      out[0] = L'\0';                                                                           break;
     }
 }
 
@@ -139,6 +155,7 @@ void App::ApplySettings()
 {
     SetFullscreen(settings_.fullscreen);
     r_.SetVSync(settings_.vsync);
+    SetLanguage(settings_.language);                    // 表示言語 (文字列と文字の描き方が切り替わる)
     audio_.SetVolumes(settings_.masterVolume, settings_.musicVolume, settings_.sfxVolume);
 }
 
@@ -225,8 +242,10 @@ void App::Enter(Scene s)
     case Scene::Settings:
     case Scene::KeyConfig:
     case Scene::Paused:
-    case Scene::Clear:
     case Scene::Shop:
+        shopPage_ = 0;                                  // 最初のページ (プレイヤー) から
+        break;
+    case Scene::Clear:
     case Scene::GameOver:
         break;                                          // ゲームの状態はそのまま使う
     }
@@ -460,6 +479,12 @@ void App::UpdateSettings(const MenuInput& mi)
     case kRowFullscreen: toggle(settings_.fullscreen);      break;
     case kRowVsync:      toggle(settings_.vsync);           break;
     case kRowShowFps:    toggle(settings_.showFps);         break;
+    case kRowLanguage:                                          // 言語: 左右か決定で English ⇄ 日本語
+        if (dir != 0 || mi.confirm) {
+            settings_.language = (settings_.language == Language::Japanese) ? Language::English : Language::Japanese;
+            changed = true;
+        }
+        break;
     case kRowMaster:     stepVolume(settings_.masterVolume); break;
     case kRowMusic:      stepVolume(settings_.musicVolume);  break;
     case kRowSfx:        stepVolume(settings_.sfxVolume);    break;
@@ -512,7 +537,7 @@ void App::UpdateKeyConfig(float dt, bool canInput)
                 audio_.PlaySfx(Sfx::Back);
             } else if (!padPage) {
                 if (IsReservedKey(vk)) {                                    // 固定のキーは使えない
-                    keyMessage_ = "THAT KEY IS RESERVED";
+                    keyMessage_ = Str::KeyReserved;
                     keyMessageTimer_ = ui::kKeyMessageSeconds;
                     audio_.PlaySfx(Sfx::Deny);
                 } else {
@@ -579,20 +604,31 @@ void App::UpdateResult(const MenuInput& mi)
     }
 }
 
-// ---- 強化ショップ: ボルトで 強化を買い、準備ができたら次のステージへ ----
 void App::UpdateShop(const MenuInput& mi)
 {
-    MoveCursor(mi, kShopRowCount);
+    // 今のページの項目 + 操作 2つ (次のステージへ / タイトルへ)
+    const std::vector<Upgrade> items = ShopItems(shopPage_);
+    const int itemCount = (int)items.size();
+    MoveCursor(mi, itemCount + 2);
+
+    // 左右でページ切替 (ページごとに項目の数が違うので、カーソルがはみ出さないようにする)
+    const int dir = (mi.right ? 1 : 0) - (mi.left ? 1 : 0);
+    if (dir != 0) {
+        shopPage_ = (shopPage_ + dir + kShopPageCount) % kShopPageCount;
+        cursor_ = std::min(cursor_, (int)ShopItems(shopPage_).size() + 1);
+        audio_.PlaySfx(Sfx::Select);
+        return;
+    }
     if (!mi.confirm) return;
 
-    if (cursor_ < kUpgradeCount) {                                          // 強化を購入
-        if (game_.BuyUpgrade((Upgrade)cursor_)) audio_.PlaySfx(Sfx::Buy);
-        else                                    audio_.PlaySfx(Sfx::Deny);   // ボルト不足 / 最大レベル
+    if (cursor_ < itemCount) {                                              // 強化・車両を購入
+        if (game_.BuyUpgrade(items[cursor_])) audio_.PlaySfx(Sfx::Buy);
+        else                                  audio_.PlaySfx(Sfx::Deny);    // ボルト不足 / 最大レベル / 前提の車両が無い
         return;
     }
     audio_.PlaySfx(Sfx::Confirm);
-    if (cursor_ == kShopRowStart) Request(Scene::Playing, StartMode::Next);  // 次のステージへ (強化はそのまま続く)
-    else                          Request(Scene::Title);
+    if (cursor_ == itemCount) Request(Scene::Playing, StartMode::Next);    // 次のステージへ (強化はそのまま続く)
+    else                      Request(Scene::Title);
 }
 
 // ---------------------------------------------------------------------------
@@ -638,17 +674,14 @@ void App::Render()
     r_.Present();
 }
 
-// ---------------------------------------------------------------------------
-// 各シーンのUI
-// ---------------------------------------------------------------------------
 // 縦に並べたメニュー。選んでいる項目は金色で「> 項目 <」と表示する
-void App::DrawMenu(const char* const* items, int count, float topY)
+void App::DrawMenu(const Str* items, int count, float topY)
 {
-    char buf[kTextBufferSize];
+    wchar_t buf[kTextBufferSize];
     for (int i = 0; i < count; ++i) {
         const bool selected = (i == cursor_);
-        if (selected) snprintf(buf, sizeof(buf), "> %s <", items[i]);
-        else          snprintf(buf, sizeof(buf), "%s", items[i]);
+        if (selected) swprintf_s(buf, L"> %ls <", Tr(items[i]));
+        else          swprintf_s(buf, L"%ls", Tr(items[i]));
         ui_.TextCenter(r_, buf, topY + (float)i * ui::kMenuStep, ui::kMenuPx,
                        ToColor(selected ? ui::kColorGold : ui::kColorWhite));
     }
@@ -658,66 +691,71 @@ void App::DrawTitleUi()
 {
     ui_.Rect(r_, 0, 0, ui_.Width(), ui_.Height(), ToColor(ui::kTitleDim), ui::kZDim);   // 背景を少し暗くする
 
-    ui_.TextCenter(r_, "LAY", ui::kTitleLogoY, ui::kTitleLogoPx, ToColor(ui::kColorGold));
-    ui_.TextCenter(r_, "BLUE CHICKEN (FINAL)", ui::kTitleSubY, ui::kTitleSubPx, ToColor(ui::kColorWhite));
+    ui_.TextCenter(r_, "UNRAILED", ui::kTitleLogoY, ui::kTitleLogoPx, ToColor(ui::kColorGold));    // ロゴは両言語とも同じ
+    ui_.TextCenter(r_, Tr(Str::TitleSubtitle), ui::kTitleSubY, ui::kTitleSubPx, ToColor(ui::kColorWhite));
 
     DrawMenu(kTitleItems, kTitleItemCount, ui::kMenuTopY);
 
-    ui_.TextCenter(r_, "KEYS AND PAD BUTTONS CAN BE CHANGED IN SETTINGS > KEY CONFIG",
-                   ui::kTitleHint1Y, ui::kTitleHintPx, ToColor(ui::kColorGray));
-    ui_.TextCenter(r_, "UP TO 4 PLAYERS    THE DEVICE YOU START WITH BECOMES 1P",
-                   ui::kTitleHint2Y, ui::kTitleHintPx, ToColor(ui::kColorGray));
+    ui_.TextCenter(r_, Tr(Str::TitleHint1), ui::kTitleHint1Y, ui::kTitleHintPx, ToColor(ui::kColorGray));
+    ui_.TextCenter(r_, Tr(Str::TitleHint2), ui::kTitleHint2Y, ui::kTitleHintPx, ToColor(ui::kColorGray));
 }
 
 void App::DrawPlayingUi()
 {
-    char buf[kTextBufferSize];
+    wchar_t buf[kTextBufferSize];
 
     // ---- 大きな表示 (最優先で先に出す) ----
     // 誰も参加していない時は参加を促す
     if (game_.PlayerCount() == 0 && BlinkOn(time_))
-        ui_.TextCenter(r_, "PRESS E / ENTER / PAD A TO JOIN", ui::kBannerY, ui::kJoinPromptPx,
-                       ToColor(ui::kColorWhite));
+        ui_.TextCenter(r_, Tr(Str::JoinPrompt), ui::kBannerY, ui::kJoinPromptPx, ToColor(ui::kColorWhite));
 
     // ステージ開始直後は「STAGE n」
     if (game_.GetState() == State::Playing && time_ < ui::kStageBannerTime) {
-        snprintf(buf, sizeof(buf), "STAGE %d", game_.Stage());
+        swprintf_s(buf, Tr(Str::BannerStage), game_.Stage());
         ui_.TextCenter(r_, buf, ui::kBannerY, ui::kBannerPx, ToColor(ui::kColorWhite));
     }
 
     // 線路がゴールまで繋がり、列車が全速力で向かっている間「GOAL RUSH!!」(脈動する)
     if (game_.IsRushing()) {
         const float pulse = cfg::upgrade::kBaseMultiplier + ui::kBannerPulseAmp * sinf(time_ * ui::kBannerPulseSpeed);
-        ui_.TextCenter(r_, "GOAL RUSH!!", ui::kBannerY, ui::kBannerPx * pulse, ToColor(ui::kColorGold));
+        ui_.TextCenter(r_, Tr(Str::BannerRush), ui::kBannerY, ui::kBannerPx * pulse, ToColor(ui::kColorGold));
     }
 
     // 終了直後 (結果画面に切り替わるまでの間)
     if (game_.GetState() == State::GameOver)
-        ui_.TextCenter(r_, "DERAILED!", ui::kBannerY, ui::kBannerPx, ToColor(ui::kColorRed));
+        ui_.TextCenter(r_, Tr(Str::BannerDerailed), ui::kBannerY, ui::kBannerPx, ToColor(ui::kColorRed));
     else if (game_.GetState() == State::Clear)
-        ui_.TextCenter(r_, "GOAL!", ui::kBannerY, ui::kBannerPx, ToColor(ui::kColorGold));
+        ui_.TextCenter(r_, Tr(Str::BannerGoal), ui::kBannerY, ui::kBannerPx, ToColor(ui::kColorGold));
 
     // ---- HUD ----
     // チームの状態: 貨物車両の中身 (木・鉄 / 積載量)
-    snprintf(buf, sizeof(buf), "STAGE:%d  WOOD:%d/%d  IRON:%d/%d",
-             game_.Stage(), game_.Wood(), game_.CargoCapacity(), game_.Iron(), game_.CargoCapacity());
+    swprintf_s(buf, Tr(Str::HudLine1),
+               game_.Stage(), game_.Wood(), game_.CargoCapacity(), game_.Iron(), game_.CargoCapacity());
     ui_.Text(r_, buf, ui::kHudX, ui::kHudLine1Y, ui::kHudLine1Px, ToColor(ui::kColorWhite));
 
     // レール作成車両の線路 / 線路の長さ / 列車 / ボルト (ショップで使える数)
-    snprintf(buf, sizeof(buf), "TRACKS READY:%d/%d  TRAIN:%.2f  BOLT:%d",
-             game_.Tracks(), game_.CrafterCapacity(), game_.TrainSpeed(), game_.Bolts());
+    swprintf_s(buf, Tr(Str::HudLine2),
+               game_.Tracks(), game_.CrafterCapacity(), game_.PathLength(), Game::W, game_.TrainSpeed(), game_.Bolts());
     ui_.Text(r_, buf, ui::kHudX, ui::kHudLine2Y, ui::kHudLine2Px, ToColor(ui::kColorGray));
 
     // 列車の状態: 減速中 (ブレーキ結晶 / 橋) とダイナマイトの本数
     {
-        char status[kTextBufferSize] = "";
+        wchar_t status[kTextBufferSize] = L"";
         size_t used = 0;
-        if (game_.SlowSeconds() > 0.0f)
-            used += snprintf(status + used, sizeof(status) - used, "BRAKE %dS  ", (int)ceilf(game_.SlowSeconds()));
-        if (game_.OnBridge())
-            used += snprintf(status + used, sizeof(status) - used, "BRIDGE (SLOW)  ");
-        if (game_.HasWagon(Wagon::Dynamite))
-            used += snprintf(status + used, sizeof(status) - used, "DYNAMITE:%d/%d", game_.DynamiteStock(), cfg::kDynamiteCapacity);
+        const size_t capacity = sizeof(status) / sizeof(status[0]);
+        if (game_.SlowSeconds() > 0.0f) {
+            const int n = swprintf_s(status + used, capacity - used, Tr(Str::HudBrake), (int)ceilf(game_.SlowSeconds()));
+            if (n > 0) used += (size_t)n;
+        }
+        if (game_.OnBridge()) {
+            const int n = swprintf_s(status + used, capacity - used, L"%ls", Tr(Str::HudBridge));
+            if (n > 0) used += (size_t)n;
+        }
+        if (game_.HasWagon(Wagon::Dynamite)) {
+            const int n = swprintf_s(status + used, capacity - used, Tr(Str::HudDynamite),
+                                     game_.DynamiteStock(), game_.DynamiteCapacity());
+            if (n > 0) used += (size_t)n;
+        }
         if (used > 0) {
             const bool slowed = game_.SlowSeconds() > 0.0f || game_.OnBridge();
             ui_.Text(r_, status, ui::kHudX, ui::kHudLine3Y, ui::kHudLine3Px,
@@ -725,27 +763,27 @@ void App::DrawPlayingUi()
         }
     }
 
-    // プレイヤーごとの持ち物: [プレイヤー色] P1  [持ち物の色] WOOD x2/3
+    // プレイヤーごとの持ち物: [プレイヤー色] P1  [持ち物の色] 木 x2/3
     float rowY = ui::kHudPlayerTopY;
     for (int i = 0; i < Game::MaxPlayers; ++i) {
         if (!game_.PlayerActive(i)) continue;
         const HeldItem held = game_.PlayerHeld(i);
-        const char* itemName; cfg::Rgb itemColor;
+        Str itemName; cfg::Rgb itemColor;
         ItemInfo(held.item, itemName, itemColor);
 
         float x = ui::kHudX;
         ui_.Rect(r_, x, rowY, ui::kHudSwatchSize, ui::kHudSwatchSize, ToColor(cfg::kPlayerColors[i]), ui::kZText);
         x += ui::kHudSwatchSize + ui::kHudSwatchGap;
 
-        snprintf(buf, sizeof(buf), "P%d", i + 1);
+        swprintf_s(buf, L"P%d", i + 1);
         ui_.Text(r_, buf, x, rowY, ui::kHudPlayerPx, ToColor(ui::kColorWhite));
         x += ui_.TextWidth(buf, ui::kHudPlayerPx) + ui::kHudSwatchGap;
 
         ui_.Rect(r_, x, rowY, ui::kHudSwatchSize, ui::kHudSwatchSize, ToColor(itemColor), ui::kZText);
         x += ui::kHudSwatchSize + ui::kHudSwatchGap;
 
-        if (held.item == Item::None) snprintf(buf, sizeof(buf), "%s", itemName);
-        else                         snprintf(buf, sizeof(buf), "%s %d/%d", itemName, held.count, game_.CarryMax());
+        if (held.item == Item::None) swprintf_s(buf, L"%ls", Tr(itemName));
+        else                         swprintf_s(buf, Tr(Str::HudHeld), Tr(itemName), held.count, game_.CarryMax());
         ui_.Text(r_, buf, x, rowY, ui::kHudPlayerPx,
                  ToColor(held.item == Item::None ? ui::kColorGray : ui::kColorWhite));
         rowY += ui::kHudPlayerStep;
@@ -754,14 +792,14 @@ void App::DrawPlayingUi()
     // 操作のヒント (画面下。今のキー配置を表示する。下の行から順に積む)
     const KeyBindings& kb = settings_.keys;
     const int kA = (int)KeyAction::Action, kP = (int)KeyAction::Place, kD = (int)KeyAction::Drop;
-    char hints[4][kTextBufferSize];
-    snprintf(hints[0], kTextBufferSize, "ACTION: %s / %s / PAD %s   (PICK UP, DEPOSIT, TAKE)",
-             KeyName(kb.keyboard[0][kA]).c_str(), KeyName(kb.keyboard[1][kA]).c_str(), PadButtonName(kb.padButton[0]).c_str());
-    snprintf(hints[1], kTextBufferSize, "PLACE: %s / %s / PAD %s   (TRACK, BRIDGE, DYNAMITE)",
-             KeyName(kb.keyboard[0][kP]).c_str(), KeyName(kb.keyboard[1][kP]).c_str(), PadButtonName(kb.padButton[1]).c_str());
-    snprintf(hints[2], kTextBufferSize, "DROP: %s / %s / PAD %s     PAUSE: ESC / START",
-             KeyName(kb.keyboard[0][kD]).c_str(), KeyName(kb.keyboard[1][kD]).c_str(), PadButtonName(kb.padButton[2]).c_str());
-    snprintf(hints[3], kTextBufferSize, "JOIN: ACTION OR PLACE KEY, PAD A     (KEYS: SETTINGS > KEY CONFIG)");
+    wchar_t hints[4][kTextBufferSize];
+    swprintf_s(hints[0], Tr(Str::HudHintAction), KeyName(kb.keyboard[0][kA]).c_str(), KeyName(kb.keyboard[1][kA]).c_str(),
+               PadButtonName(kb.padButton[0]).c_str());
+    swprintf_s(hints[1], Tr(Str::HudHintPlace),  KeyName(kb.keyboard[0][kP]).c_str(), KeyName(kb.keyboard[1][kP]).c_str(),
+               PadButtonName(kb.padButton[1]).c_str());
+    swprintf_s(hints[2], Tr(Str::HudHintDrop),   KeyName(kb.keyboard[0][kD]).c_str(), KeyName(kb.keyboard[1][kD]).c_str(),
+               PadButtonName(kb.padButton[2]).c_str());
+    swprintf_s(hints[3], L"%ls", Tr(Str::HudHintJoin));
     const int hintCount = 4;
     for (int i = 0; i < hintCount; ++i) {
         const float y = ui_.Height() - ui::kHudBottomMargin - ui::kHudHintStep * (float)(hintCount - 1 - i);
@@ -773,21 +811,22 @@ void App::DrawPlayingUi()
 void App::DrawKeyConfigUi()
 {
     ui_.Rect(r_, 0, 0, ui_.Width(), ui_.Height(), ToColor(ui::kSettingsDim), ui::kZDim);
-    ui_.TextCenter(r_, "KEY CONFIG", ui::kKeyTitleY, ui::kKeyTitlePx, ToColor(ui::kColorGold));
+    ui_.TextCenter(r_, Tr(Str::KeyConfigTitle), ui::kKeyTitleY, ui::kKeyTitlePx, ToColor(ui::kColorGold));
 
     // タブ (選んでいる入力だけ金色)
     float totalW = ui::kKeyTabGap * (float)(kKeyPageCount - 1);
-    for (int i = 0; i < kKeyPageCount; ++i) totalW += ui_.TextWidth(kKeyPageNames[i], ui::kKeyTabPx);
+    for (int i = 0; i < kKeyPageCount; ++i) totalW += ui_.TextWidth(Tr(kKeyPageNames[i]), ui::kKeyTabPx);
     float tabX = (ui_.Width() - totalW) * cfg::kHalf;
     for (int i = 0; i < kKeyPageCount; ++i) {
-        ui_.Text(r_, kKeyPageNames[i], tabX, ui::kKeyTabY, ui::kKeyTabPx,
+        ui_.Text(r_, Tr(kKeyPageNames[i]), tabX, ui::kKeyTabY, ui::kKeyTabPx,
                  ToColor(i == keyPage_ ? ui::kColorGold : ui::kColorBarOff));
-        tabX += ui_.TextWidth(kKeyPageNames[i], ui::kKeyTabPx) + ui::kKeyTabGap;
+        tabX += ui_.TextWidth(Tr(kKeyPageNames[i]), ui::kKeyTabPx) + ui::kKeyTabGap;
     }
 
     // 操作の一覧
     const bool padPage = (keyPage_ == kKeyPagePad);
     const int actionRows = padPage ? kPadActionCount : kKeyActionCount;
+    const int firstPadAction = (int)KeyAction::Action;                      // パッドで変えられる操作の先頭
     const KeyBindings& kb = settings_.keys;
     const float panelX = (ui_.Width() - ui::kKeyPanelWidth) * cfg::kHalf;
     const float px = ui::kKeyTextPx;
@@ -796,40 +835,37 @@ void App::DrawKeyConfigUi()
         const float y = ui::kKeyRowTopY + (float)row * ui::kKeyRowStep;
         const bool selected = (row == cursor_);
         const XMFLOAT4 color = ToColor(selected ? ui::kColorGold : ui::kColorWhite);
-        if (selected) ui_.Text(r_, ">", panelX - ui::kGlyphAdvance * px, y, px, color);
+        if (selected) ui_.Text(r_, L">", panelX - ui_.MarkerWidth(px), y, px, color);
 
         if (row < actionRows) {
-            const KeyAction action = padPage ? (KeyAction)((int)KeyAction::Action + row) : (KeyAction)row;
-            ui_.Text(r_, KeyActionName(action), panelX, y, px, color);
-
-            std::string value = padPage ? PadButtonName(kb.padButton[row]) : KeyName(kb.keyboard[keyPage_][row]);
+            ui_.Text(r_, Tr(kKeyActionNames[padPage ? firstPadAction + row : row]), panelX, y, px, color);
             if (waitingKey_ && selected) {                                   // 入力待ちは点滅
-                value = padPage ? "PRESS A BUTTON..." : "PRESS A KEY...";
-                if (!BlinkOn(time_)) value.clear();
+                if (BlinkOn(time_))
+                    ui_.Text(r_, Tr(padPage ? Str::KeyPressButton : Str::KeyPressKey), panelX + ui::kKeyValueOffset, y, px, color);
+            } else {
+                const std::string name = padPage ? PadButtonName(kb.padButton[row]) : KeyName(kb.keyboard[keyPage_][row]);
+                ui_.Text(r_, name.c_str(), panelX + ui::kKeyValueOffset, y, px, color);
             }
-            ui_.Text(r_, value.c_str(), panelX + ui::kKeyValueOffset, y, px, color);
         } else {
-            ui_.Text(r_, row == actionRows ? "RESET TO DEFAULTS" : "BACK", panelX, y, px, color);
+            ui_.Text(r_, Tr(row == actionRows ? Str::RowReset : Str::CommonBack), panelX, y, px, color);
         }
     }
 
     // メッセージ / ヒント
     if (keyMessageTimer_ > 0.0f)
-        ui_.TextCenter(r_, keyMessage_, ui::kKeyMessageY, ui::kHintPx, ToColor(ui::kColorRed));
+        ui_.TextCenter(r_, Tr(keyMessage_), ui::kKeyMessageY, ui::kHintPx, ToColor(ui::kColorRed));
     else
-        ui_.TextCenter(r_, "ESC, P, R, T, BACKSPACE AND DELETE ARE RESERVED (ESC WHILE WAITING = CANCEL)",
-                       ui::kKeyMessageY, ui::kHintPx, ToColor(ui::kColorGray));
-    ui_.TextCenter(r_, "UP / DOWN: SELECT   LEFT / RIGHT: DEVICE   ENTER: CHANGE   ESC: BACK",
-                   ui::kKeyHintY, ui::kHintPx, ToColor(ui::kColorGray));
+        ui_.TextCenter(r_, Tr(Str::KeyNote), ui::kKeyMessageY, ui::kHintPx, ToColor(ui::kColorGray));
+    ui_.TextCenter(r_, Tr(Str::KeyHint), ui::kKeyHintY, ui::kHintPx, ToColor(ui::kColorGray));
 }
 
 void App::DrawPausedUi()
 {
     // ゲーム画面 (止まったまま) の上に暗幕とメニュー
     ui_.Rect(r_, 0, 0, ui_.Width(), ui_.Height(), ToColor(ui::kPauseDim), ui::kZDim);
-    ui_.TextCenter(r_, "PAUSED", ui::kPauseTitleY, ui::kPauseTitlePx, ToColor(ui::kColorWhite));
+    ui_.TextCenter(r_, Tr(Str::PauseTitle), ui::kPauseTitleY, ui::kPauseTitlePx, ToColor(ui::kColorWhite));
     DrawMenu(kPauseItems, kPauseItemCount, ui::kPauseMenuTopY);
-    ui_.TextCenter(r_, "ESC / START: RESUME", ui::kPauseHintY, ui::kHintPx, ToColor(ui::kColorGray));
+    ui_.TextCenter(r_, Tr(Str::PauseHint), ui::kPauseHintY, ui::kHintPx, ToColor(ui::kColorGray));
 }
 
 // 音量バー: 1段階 = 1マス。選んでいる項目は金色、数字も添える
@@ -840,8 +876,8 @@ void App::DrawVolumeBar(float x, float y, int value, bool selected)
         const float cx = x + (float)k * (ui::kVolumeCellW + ui::kVolumeCellGap);
         ui_.Rect(r_, cx, y, ui::kVolumeCellW, ui::kVolumeCellH, ToColor(k < value ? on : ui::kColorBarOff), ui::kZText);
     }
-    char buf[kTextBufferSize];
-    snprintf(buf, sizeof(buf), "%d", value);
+    wchar_t buf[kTextBufferSize];
+    swprintf_s(buf, L"%d", value);
     ui_.Text(r_, buf, x + (float)cfg::audio::kVolumeSteps * (ui::kVolumeCellW + ui::kVolumeCellGap) + ui::kVolumeNumberGap,
              y, ui::kSettingsTextPx, ToColor(on));
 }
@@ -849,7 +885,7 @@ void App::DrawVolumeBar(float x, float y, int value, bool selected)
 void App::DrawSettingsUi()
 {
     ui_.Rect(r_, 0, 0, ui_.Width(), ui_.Height(), ToColor(ui::kSettingsDim), ui::kZDim);
-    ui_.TextCenter(r_, "SETTINGS", ui::kSettingsTitleY, ui::kSettingsTitlePx, ToColor(ui::kColorGold));
+    ui_.TextCenter(r_, Tr(Str::SettingsTitle), ui::kSettingsTitleY, ui::kSettingsTitlePx, ToColor(ui::kColorGold));
 
     const float panelX = (ui_.Width() - ui::kSettingsPanelWidth) * cfg::kHalf;     // 項目の並びを画面中央に置く
     const float px = ui::kSettingsTextPx;
@@ -858,52 +894,60 @@ void App::DrawSettingsUi()
         const bool selected = (row == cursor_);
         const XMFLOAT4 color = ToColor(selected ? ui::kColorGold : ui::kColorWhite);
 
-        if (selected) ui_.Text(r_, ">", panelX - ui::kGlyphAdvance * px, y, px, color);   // 選択中の印
-        ui_.Text(r_, kRowLabels[row], panelX, y, px, color);
+        if (selected) ui_.Text(r_, L">", panelX - ui_.MarkerWidth(px), y, px, color);   // 選択中の印
+        ui_.Text(r_, Tr(kRowLabels[row]), panelX, y, px, color);
 
         const float valueX = panelX + ui::kSettingsValueOffset;
         switch (row) {
-        case kRowFullscreen: ui_.Text(r_, settings_.fullscreen ? "ON" : "OFF", valueX, y, px, color); break;
-        case kRowVsync:      ui_.Text(r_, settings_.vsync      ? "ON" : "OFF", valueX, y, px, color); break;
-        case kRowShowFps:    ui_.Text(r_, settings_.showFps    ? "ON" : "OFF", valueX, y, px, color); break;
+        case kRowFullscreen: ui_.Text(r_, Tr(settings_.fullscreen ? Str::CommonOn : Str::CommonOff), valueX, y, px, color); break;
+        case kRowVsync:      ui_.Text(r_, Tr(settings_.vsync      ? Str::CommonOn : Str::CommonOff), valueX, y, px, color); break;
+        case kRowShowFps:    ui_.Text(r_, Tr(settings_.showFps    ? Str::CommonOn : Str::CommonOff), valueX, y, px, color); break;
+        case kRowLanguage:   ui_.Text(r_, Tr(settings_.language == Language::Japanese ? Str::LangJapanese : Str::LangEnglish),
+                                      valueX, y, px, color); break;
         case kRowMaster:     DrawVolumeBar(valueX, y, settings_.masterVolume, selected); break;
         case kRowMusic:      DrawVolumeBar(valueX, y, settings_.musicVolume,  selected); break;
         case kRowSfx:        DrawVolumeBar(valueX, y, settings_.sfxVolume,    selected); break;
-        default: break;                                      // RESET / BACK は値なし
+        default: break;                                      // KEY CONFIG / RESET / BACK は値なし
         }
     }
-    ui_.TextCenter(r_, "UP / DOWN: SELECT    LEFT / RIGHT: CHANGE    ESC / B: BACK",
-                   ui::kSettingsHintY, ui::kHintPx, ToColor(ui::kColorGray));
+    ui_.TextCenter(r_, Tr(Str::SettingsHint), ui::kSettingsHintY, ui::kHintPx, ToColor(ui::kColorGray));
 }
 
-// 強化ショップ: 上にプレイヤーの強化、下に列車の強化。ボルトで買い、レベルバーで現在の強さを見る
+// 強化ショップ: 上のタブ (プレイヤー / 車両強化 / 車両追加) を左右で切り替え、
+// 下に そのページの強化を並べる。ボルトで買い、レベルバーで現在の強さを見る
 void App::DrawShopUi()
 {
     ui_.Rect(r_, 0, 0, ui_.Width(), ui_.Height(), ToColor(ui::kSettingsDim), ui::kZDim);
-    ui_.TextCenter(r_, "UPGRADE SHOP", ui::kShopTitleY, ui::kShopTitlePx, ToColor(ui::kColorGold));
+    ui_.TextCenter(r_, Tr(Str::ShopTitle), ui::kShopTitleY, ui::kShopTitlePx, ToColor(ui::kColorGold));
 
-    char buf[kTextBufferSize];
-    snprintf(buf, sizeof(buf), "BOLTS: %d", game_.Bolts());
+    wchar_t buf[kTextBufferSize];
+    swprintf_s(buf, Tr(Str::ResultBolts), game_.Bolts());                   // 「ボルト: n」
     ui_.TextCenter(r_, buf, ui::kShopBoltsY, ui::kShopBoltsPx, ToColor(ui::kColorGold));
 
-    const float panelX = (ui_.Width() - ui::kShopPanelWidth) * cfg::kHalf;      // 項目の並びを画面中央に置く
+    // ページのタブ (今のページだけ金色)
+    float totalW = ui::kShopTabGap * (float)(kShopPageCount - 1);
+    for (int i = 0; i < kShopPageCount; ++i) totalW += ui_.TextWidth(Tr(kShopPageNames[i]), ui::kShopTabPx);
+    float tabX = (ui_.Width() - totalW) * cfg::kHalf;
+    for (int i = 0; i < kShopPageCount; ++i) {
+        ui_.Text(r_, Tr(kShopPageNames[i]), tabX, ui::kShopTabY, ui::kShopTabPx,
+                 ToColor(i == shopPage_ ? ui::kColorGold : ui::kColorBarOff));
+        tabX += ui_.TextWidth(Tr(kShopPageNames[i]), ui::kShopTabPx) + ui::kShopTabGap;
+    }
+
+    const std::vector<Upgrade> items = ShopItems(shopPage_);
+    const float panelX = (ui_.Width() - ui::kShopPanelWidth) * cfg::kHalf;  // 項目の並びを画面中央に置く
     const float px = ui::kShopTextPx;
     float y = ui::kShopTopY;
 
-    for (int i = 0; i < kUpgradeCount; ++i) {
-        const UpgradeInfo& info = kUpgradeInfo[i];
-        if (i == 0 || info.kind != kUpgradeInfo[i - 1].kind) {                  // プレイヤー / 列車 / 車両 の見出し
-            const char* header = (info.kind == UpgradeKind::Player) ? "PLAYERS"
-                               : (info.kind == UpgradeKind::Train)  ? "TRAIN" : "WAGONS (HIGH PRICE)";
-            ui_.Text(r_, header, panelX, y, ui::kShopHeaderPx, ToColor(ui::kColorGreen));
-            y += ui::kShopRowStep;
-        }
-        const Upgrade u = (Upgrade)i;
+    for (int i = 0; i < (int)items.size(); ++i) {
+        const Upgrade u = items[i];
+        const UpgradeInfo& info = kUpgradeInfo[(int)u];
         const bool selected = (cursor_ == i);
-        const XMFLOAT4 color = ToColor(selected ? ui::kColorGold : ui::kColorWhite);
+        const bool available = game_.IsUpgradeAvailable(u);                 // 前提の車両を持っているか
+        const XMFLOAT4 color = ToColor(selected ? ui::kColorGold : (available ? ui::kColorWhite : ui::kColorBarOff));
 
-        if (selected) ui_.Text(r_, ">", panelX - ui::kGlyphAdvance * px, y, px, color);   // 選択中の印
-        ui_.Text(r_, info.name, panelX, y, px, color);
+        if (selected) ui_.Text(r_, L">", panelX - ui_.MarkerWidth(px), y, px, color);   // 選択中の印
+        ui_.Text(r_, Tr(info.name), panelX, y, px, color);
 
         // レベルバー (1マス = 1レベル)
         const int level = game_.UpgradeLevel(u);
@@ -913,65 +957,65 @@ void App::DrawShopUi()
             ui_.Rect(r_, panelX + ui::kShopBarOffset + (float)k * (ui::kShopCellW + ui::kShopCellGap), y,
                      ui::kShopCellW, ui::kShopCellH, ToColor(k < level ? on : ui::kColorBarOff), ui::kZText);
 
-        // 値段: 買えれば白 / ボルト不足なら赤 / 最大レベルなら MAX
+        // 右端: 最大 / 購入済み / 前提の車両が無い / 値段 (買えれば白、ボルト不足なら赤)
         const int cost = game_.UpgradeCost(u);
+        const float costX = panelX + ui::kShopCostOffset;
         if (cost < 0) {
-            ui_.Text(r_, info.kind == UpgradeKind::Wagon ? "OWNED" : "MAX", panelX + ui::kShopCostOffset, y, px,
+            ui_.Text(r_, Tr(info.kind == UpgradeKind::Wagon ? Str::ShopOwned : Str::ShopMax), costX, y, px,
                      ToColor(ui::kColorGreen));
+        } else if (!available) {
+            ui_.Text(r_, Tr(Str::ShopLocked), costX, y, px, ToColor(ui::kColorRed));
         } else {
-            snprintf(buf, sizeof(buf), "COST %d", cost);
-            ui_.Text(r_, buf, panelX + ui::kShopCostOffset, y, px,
-                     ToColor(game_.CanBuy(u) ? ui::kColorWhite : ui::kColorRed));
+            swprintf_s(buf, Tr(Str::ShopCost), cost);
+            ui_.Text(r_, buf, costX, y, px, ToColor(game_.CanBuy(u) ? ui::kColorWhite : ui::kColorRed));
         }
         y += ui::kShopRowStep;
     }
 
-    y += ui::kShopRowStep * cfg::kHalf;                                         // 強化と操作の間を少し空ける
+    y += ui::kShopRowStep * cfg::kHalf;                                     // 強化と操作の間を少し空ける
+    const Str actions[] = { Str::ShopStart, Str::CommonQuitToTitle };
     for (int action = 0; action < 2; ++action) {
-        const bool selected = (cursor_ == kShopRowStart + action);
+        const bool selected = (cursor_ == (int)items.size() + action);
         const XMFLOAT4 color = ToColor(selected ? ui::kColorGold : ui::kColorWhite);
-        if (selected) ui_.Text(r_, ">", panelX - ui::kGlyphAdvance * px, y, px, color);
-        ui_.Text(r_, kShopActionLabels[action], panelX, y, px, color);
+        if (selected) ui_.Text(r_, L">", panelX - ui_.MarkerWidth(px), y, px, color);
+        ui_.Text(r_, Tr(actions[action]), panelX, y, px, color);
         y += ui::kShopRowStep;
     }
 
     // 選んでいる強化の説明と、今の性能
-    if (cursor_ < kUpgradeCount) {
-        char now[kTextBufferSize];
-        CurrentValueText(game_, (Upgrade)cursor_, now, sizeof(now));
-        snprintf(buf, sizeof(buf), "%s   NOW: %s", kUpgradeInfo[cursor_].effect, now);
+    if (cursor_ < (int)items.size()) {
+        wchar_t now[kTextBufferSize];
+        CurrentValueText(game_, items[cursor_], now, kTextBufferSize);
+        swprintf_s(buf, Tr(Str::ShopDesc), Tr(kUpgradeInfo[(int)items[cursor_]].effect), now);
         ui_.TextCenter(r_, buf, ui::kShopDescY, ui::kHintPx, ToColor(ui::kColorWhite));
     }
-    ui_.TextCenter(r_, "UP / DOWN: SELECT    ENTER / A: BUY    BOLTS ARE SHARED BY THE TEAM",
-                   ui::kShopHintY, ui::kHintPx, ToColor(ui::kColorGray));
+    ui_.TextCenter(r_, Tr(Str::ShopHint), ui::kShopHintY, ui::kHintPx, ToColor(ui::kColorGray));
 }
 
 void App::DrawResultUi(bool clear)
 {
-    char buf[kTextBufferSize];
+    wchar_t buf[kTextBufferSize];
 
     if (clear) {
         ui_.Rect(r_, 0, 0, ui_.Width(), ui_.Height(), ToColor(ui::kClearDim), ui::kZDim);
-        ui_.TextCenter(r_, "STAGE CLEAR", ui::kResultTitleY, ui::kResultTitlePx, ToColor(ui::kColorGold));
-        snprintf(buf, sizeof(buf), "TRACKS LAID: %d", game_.PathLength());
+        ui_.TextCenter(r_, Tr(Str::ResultClear), ui::kResultTitleY, ui::kResultTitlePx, ToColor(ui::kColorGold));
+        swprintf_s(buf, Tr(Str::ResultTracks), game_.PathLength());
         ui_.TextCenter(r_, buf, ui::kResultLine1Y, ui::kResultLine1Px, ToColor(ui::kColorGreen));
     } else {
         ui_.Rect(r_, 0, 0, ui_.Width(), ui_.Height(), ToColor(ui::kOverDim), ui::kZDim);
-        ui_.TextCenter(r_, "GAME OVER", ui::kResultTitleY, ui::kResultTitlePx, ToColor(ui::kColorRed));
-        snprintf(buf, sizeof(buf), "DISTANCE: %d / %d", game_.PathLength(), Game::W);
+        ui_.TextCenter(r_, Tr(Str::ResultOver), ui::kResultTitleY, ui::kResultTitlePx, ToColor(ui::kColorRed));
+        swprintf_s(buf, Tr(Str::ResultDistance), game_.PathLength(), Game::W);
         ui_.TextCenter(r_, buf, ui::kResultLine1Y, ui::kResultLine1Px, ToColor(ui::kColorWhite));
     }
 
-    snprintf(buf, sizeof(buf), "BOLTS: %d", game_.Bolts());
+    swprintf_s(buf, Tr(Str::ResultBolts), game_.Bolts());
     ui_.TextCenter(r_, buf, ui::kResultLine2Y, ui::kResultLine2Px, ToColor(ui::kColorGold));
-    snprintf(buf, sizeof(buf), "SCORE: %d", game_.Score());
+    swprintf_s(buf, Tr(Str::ResultScore), game_.Score());
     ui_.TextCenter(r_, buf, ui::kResultLine3Y, ui::kResultLine3Px, ToColor(ui::kColorWhite));
-    snprintf(buf, sizeof(buf), "STAGE: %d  PLAYERS: %d", game_.Stage(), game_.PlayerCount());
+    swprintf_s(buf, Tr(Str::ResultStagePlayers), game_.Stage(), game_.PlayerCount());
     ui_.TextCenter(r_, buf, ui::kResultLine4Y, ui::kResultLine4Px, ToColor(ui::kColorGray));
 
-    if (BlinkOn(time_)) {
-        const char* prompt = clear ? "ENTER / A: UPGRADE SHOP      T / BACK: TITLE"
-                                   : "ENTER / A: TITLE      R / Y: RETRY";
-        ui_.TextCenter(r_, prompt, ui::kResultPromptY, ui::kResultPromptPx, ToColor(ui::kColorWhite));
-    }
+    if (BlinkOn(time_))
+        ui_.TextCenter(r_, Tr(clear ? Str::ResultPromptClear : Str::ResultPromptOver),
+                       ui::kResultPromptY, ui::kResultPromptPx, ToColor(ui::kColorWhite));
 }

@@ -93,6 +93,7 @@ public:
     struct Explosion {                      // 爆発の演出 (age が kExplosionSeconds になるまで)
         IVec2 cell;
         float age = 0;
+        int   radius = 1;                   // 爆発の範囲 (大きさの演出に使う)
     };
     struct CarBox {                         // 列車の車両 1両ぶんの当たり判定 (向き付きの箱)
         Wagon type = Wagon::Engine;         // 車両の種類
@@ -141,6 +142,13 @@ public:
     int   CrafterCapacity() const;                       // レール作成車両の線路の積載量
     int   CargoCapacity() const;                         // 貨物車両の積載量 (木・鉄それぞれ)
     float BrakeMultiplier() const;                       // TRAIN BRAKE による速度の倍率 (1 = 強化なし)
+    float CollectorRadius() const;                       // 自動回収車両の回収範囲 (マス)
+    float MinerRadius() const;                           // 周囲採掘車両の採掘範囲 (マス)
+    float DynamiteSeconds() const;                       // ダイナマイトを1回作る時間
+    int   DynamitePerCraft() const;                      // 1回に作れるダイナマイトの数
+    int   DynamiteCapacity() const;                      // ダイナマイト作成車両の積載量
+    int   BlastRadius() const;                           // 爆発の範囲 (爆心から何マスまで)
+    bool  IsUpgradeAvailable(Upgrade u) const;           // 前提の車両を持っていて、買える状態か (ボルトは問わない)
     float TrainSpeed() const;               // 今の列車の速さ (ゴールラッシュ中は加速した値)
     bool  IsRushing() const;                // 線路がゴールまで繋がり、列車が全速力で向かっているか
     float SlowSeconds() const { return slowTimer_; }     // ブレーキ結晶で遅くなっている残り時間 (0 = 遅くなっていない)

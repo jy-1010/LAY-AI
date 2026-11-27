@@ -31,7 +31,6 @@ struct KeyBindings {
     void ResetToDefaults();
 };
 
-const char* KeyActionName(KeyAction a);     // 「MOVE UP」など
 std::string KeyName(int vk);                // 「W」「SPACE」「RSHIFT」など (画面表示用。ASCII のみ)
 std::string PadButtonName(unsigned mask);   // 「A」「LB」など
 bool IsReservedKey(int vk);                 // 割り当てに使えないキー

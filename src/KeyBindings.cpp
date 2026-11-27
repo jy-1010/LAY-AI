@@ -50,20 +50,6 @@ void KeyBindings::ResetToDefaults()
     padButton[2] = padbtn::kB;
 }
 
-const char* KeyActionName(KeyAction a)
-{
-    switch (a) {
-    case KeyAction::Up:     return "MOVE UP";
-    case KeyAction::Down:   return "MOVE DOWN";
-    case KeyAction::Left:   return "MOVE LEFT";
-    case KeyAction::Right:  return "MOVE RIGHT";
-    case KeyAction::Action: return "ACTION";
-    case KeyAction::Place:  return "PLACE";
-    case KeyAction::Drop:   return "DROP ITEM";
-    default:                return "";
-    }
-}
-
 std::string KeyName(int vk)
 {
     if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) return std::string(1, (char)vk);

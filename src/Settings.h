@@ -2,6 +2,7 @@
 #include <string>
 #include "Config.h"
 #include "KeyBindings.h"
+#include "Loc.h"
 
 // ユーザー設定。settings.ini (exe と同じフォルダ) に保存し、次回起動時に読み込む。
 //   ・画面     : フルスクリーン / 垂直同期 / FPS表示
@@ -10,6 +11,7 @@ struct Settings {
     bool fullscreen = cfg::settings::kDefaultFullscreen;   // フルスクリーン (枠なしウィンドウで画面いっぱい)
     bool vsync      = cfg::settings::kDefaultVsync;        // 垂直同期 (ONでティアリング防止)
     bool showFps    = cfg::settings::kDefaultShowFps;      // 画面右上にFPSを表示
+    Language language = (Language)cfg::settings::kDefaultLanguage;   // 表示言語 (English / 日本語)
     int  masterVolume = cfg::settings::kDefaultMasterVolume;
     int  musicVolume  = cfg::settings::kDefaultMusicVolume;
     int  sfxVolume    = cfg::settings::kDefaultSfxVolume;

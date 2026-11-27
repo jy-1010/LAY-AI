@@ -143,7 +143,9 @@
     <ClCompile Include="src\Audio.cpp" />
     <ClCompile Include="src\Game.cpp" />
     <ClCompile Include="src\Input.cpp" />
+    <ClCompile Include="src\JpFont.cpp" />
     <ClCompile Include="src\KeyBindings.cpp" />
+    <ClCompile Include="src\Loc.cpp" />
     <ClCompile Include="src\main.cpp" />
     <ClCompile Include="src\ObjLoader.cpp" />
     <ClCompile Include="src\Renderer.cpp" />
@@ -156,13 +158,18 @@
     <ClInclude Include="src\Config.h" />
     <ClInclude Include="src\Game.h" />
     <ClInclude Include="src\Input.h" />
+    <ClInclude Include="src\JpFont.h" />
     <ClInclude Include="src\KeyBindings.h" />
+    <ClInclude Include="src\Loc.h" />
     <ClInclude Include="src\Mesh.h" />
     <ClInclude Include="src\MeshGen.h" />
     <ClInclude Include="src\Renderer.h" />
     <ClInclude Include="src\Settings.h" />
     <ClInclude Include="src\Ui.h" />
     <ClInclude Include="src\Upgrade.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="src\LocStrings.inc" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
