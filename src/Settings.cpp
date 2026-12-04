@@ -15,6 +15,8 @@ const wchar_t* const kKeyShowFps     = L"ShowFps";
 const wchar_t* const kKeyLanguage    = L"Language";
 const wchar_t* const kKeyDifficulty  = L"Difficulty";
 const wchar_t* const kSectionCustom  = L"Custom";
+const wchar_t* const kSectionCpu     = L"Cpu";
+const wchar_t* const kKeyCpuFmt      = L"Role%d";
 const wchar_t* const kKeyStartSpeed  = L"StartSpeedMilli";    // 小数は整数 (1000倍など) にして保存する
 const wchar_t* const kKeyAccel       = L"AccelMilli";
 const wchar_t* const kKeyStageStep   = L"StageStepMilli";
@@ -60,6 +62,7 @@ void Settings::ResetToDefaults()
     difficulty = keep.difficulty;
     custom = keep.custom;
     memcpy(customUpgrades, keep.customUpgrades, sizeof(customUpgrades));
+    memcpy(cpuRoles, keep.cpuRoles, sizeof(cpuRoles));
 }
 
 void Settings::Load(const std::wstring& path)
@@ -72,6 +75,12 @@ void Settings::Load(const std::wstring& path)
         if (lang >= 0 && lang < (int)Language::Count) language = (Language)lang;
     }
     difficulty = std::min(std::max(ReadInt(path, kSectionDisplay, kKeyDifficulty, difficulty), 0), cfg::kDifficultyCount - 1);
+
+    for (int i = 0; i < cfg::kMaxCpuPlayers; ++i) {                  // CPU の役割
+        wchar_t name[kKeyNameChars];
+        swprintf_s(name, kKeyCpuFmt, i);
+        cpuRoles[i] = std::min(std::max(ReadInt(path, kSectionCpu, name, cpuRoles[i]), 0), cfg::kCpuRoleKinds - 1);
+    }
 
     // カスタム難易度 (範囲外の値は、範囲に収める)
     auto clampF = [](float v, const cfg::FloatRange& r) { return std::min(std::max(v, r.min), r.max); };
@@ -108,6 +117,11 @@ void Settings::Save(const std::wstring& path) const
     WriteInt(path, kSectionDisplay, kKeyShowFps,    showFps ? 1 : 0);
     WriteInt(path, kSectionDisplay, kKeyLanguage,   (int)language);
     WriteInt(path, kSectionDisplay, kKeyDifficulty, difficulty);
+    for (int i = 0; i < cfg::kMaxCpuPlayers; ++i) {
+        wchar_t name[kKeyNameChars];
+        swprintf_s(name, kKeyCpuFmt, i);
+        WriteInt(path, kSectionCpu, name, cpuRoles[i]);
+    }
     WriteInt(path, kSectionCustom, kKeyStartSpeed, (int)(custom.trainStartSpeed * kMilli + cfg::kHalf));
     WriteInt(path, kSectionCustom, kKeyAccel,      (int)(custom.trainAccel * kMilli + cfg::kHalf));
     WriteInt(path, kSectionCustom, kKeyStageStep,  (int)(custom.stageSpeedStep * kMilli + cfg::kHalf));

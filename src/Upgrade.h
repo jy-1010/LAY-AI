@@ -65,14 +65,21 @@ inline constexpr UpgradeInfo kUpgradeInfo[kUpgradeCount] = {
     { Str::UpDynamiteWagon,   Str::UpDynamiteWagonFx,   UpgradeKind::Wagon,  Upgrade::Count,         18, 0, 1 },
 };
 
-// ショップのページ
-constexpr int kShopPageCount = 3;
-inline int UpgradePage(Upgrade u)
+// プレイヤーの強化は「プレイヤーごと」に持つ (そのプレイヤーのボルトで買う)。車両の強化と車両は列車に属する (列車用ボルトで買う)。
+// プレイヤーの強化は enum の先頭に並べてあり、番号がそのまま プレイヤーごとの配列の添字になる。
+constexpr int kPlayerUpgradeCount = 4;
+static_assert(kUpgradeInfo[kPlayerUpgradeCount - 1].kind == UpgradeKind::Player &&
+              kUpgradeInfo[kPlayerUpgradeCount].kind != UpgradeKind::Player, "プレイヤーの強化が先頭に並んでいない");
+inline bool IsPlayerUpgrade(Upgrade u) { return (int)u < kPlayerUpgradeCount; }
+
+// ショップのページの種類: プレイヤーごとのページ (人数ぶん) → 車両強化 → 車両追加
+enum class ShopPageKind { Player, WagonUpgrades, WagonAdd };
+inline ShopPageKind UpgradePageKind(Upgrade u)
 {
     switch (kUpgradeInfo[(int)u].kind) {
-    case UpgradeKind::Player: return 0;     // ① プレイヤー
-    case UpgradeKind::Train:  return 1;     // ② 車両強化
-    default:                  return 2;     // ③ 車両追加
+    case UpgradeKind::Player: return ShopPageKind::Player;
+    case UpgradeKind::Train:  return ShopPageKind::WagonUpgrades;
+    default:                  return ShopPageKind::WagonAdd;
     }
 }
 

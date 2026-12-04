@@ -1,4 +1,5 @@
 ﻿#include "Loc.h"
+#include <cstddef>
 
 namespace {
 

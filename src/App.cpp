@@ -25,14 +25,19 @@ enum PauseItem { kPauseResume, kPauseRetry, kPauseSettings, kPauseQuit, kPauseIt
 static_assert(sizeof(kPauseItems) / sizeof(kPauseItems[0]) == kPauseItemCount, "ポーズの項目数が合っていない");
 
 const Str kRowLabels[] = { Str::RowFullscreen, Str::RowVsync, Str::RowShowFps, Str::RowLanguage, Str::RowDifficulty,
-                           Str::RowCustom, Str::RowMaster, Str::RowMusic, Str::RowSfx, Str::RowKeyConfig,
-                           Str::RowReset, Str::CommonBack };
+                           Str::RowCustom, Str::RowCpu, Str::RowCpu, Str::RowCpu, Str::RowMaster, Str::RowMusic,
+                           Str::RowSfx, Str::RowKeyConfig, Str::RowReset, Str::CommonBack };
 enum SettingsRow { kRowFullscreen, kRowVsync, kRowShowFps, kRowLanguage, kRowDifficulty, kRowCustom,
+                   kRowCpu1, kRowCpu2, kRowCpu3,                       // CPU 1〜3 の役割 (ラベルは「CPU 1」のように番号つきで描く)
                    kRowMaster, kRowMusic, kRowSfx, kRowKeyConfig, kRowReset, kRowBack, kRowCount };
+static_assert(kRowCpu3 - kRowCpu1 + 1 == cfg::kMaxCpuPlayers, "CPU の行の数が合っていない");
+
+// CPU の役割の名前 (CpuRole の並び)
+const Str kCpuRoleNames[cfg::kCpuRoleKinds] = { Str::CpuNone, Str::CpuMiner, Str::CpuLayer, Str::CpuBlaster };
 static_assert(sizeof(kRowLabels) / sizeof(kRowLabels[0]) == kRowCount, "設定の項目数が合っていない");
 
 // 難易度の名前 (cfg::kDifficulty の並び + カスタム)
-const Str kDifficultyNames[cfg::kDifficultyCount] = { Str::DiffEasy, Str::DiffNormal, Str::DiffHard, Str::DiffCustom };
+const Str kDifficultyNames[cfg::kDifficultyCount] = { Str::DiffEasy, Str::DiffNormal, Str::DiffHard, Str::DiffHell, Str::DiffCustom };
 
 // カスタム難易度の編集画面の行: 基本設定 (5項目) → 初期強化 (強化の数だけ) → RESET → BACK
 enum CustomRow { kCustomRowStartSpeed, kCustomRowAccel, kCustomRowStageStep, kCustomRowBolts, kCustomRowObstacles,
@@ -64,16 +69,30 @@ static_assert(sizeof(kKeyPageNames) / sizeof(kKeyPageNames[0]) == kKeyPageCount,
 const Str kKeyActionNames[kKeyActionCount] = { Str::KeyUp, Str::KeyDown, Str::KeyLeft, Str::KeyRight,
                                                Str::KeyAction, Str::KeyPlace, Str::KeyDrop };
 
-// 強化ショップのページ名と、1ページぶんの強化の一覧
-const Str kShopPageNames[kShopPageCount] = { Str::ShopPagePlayers, Str::ShopPageWagonUpgrades, Str::ShopPageWagons };
-std::vector<Upgrade> ShopItems(int page)
+// 強化ショップのページ: 人 (CPU を除く) ごとのページ → 車両強化 → 車両追加。
+//   プレイヤーの強化はプレイヤーごと (そのプレイヤーのボルトで買う) なので、人数ぶんのページがある
+struct ShopPage {
+    ShopPageKind kind;
+    int          player;     // kind が Player の時の プレイヤー番号
+};
+constexpr int kMaxShopPages = Game::MaxPlayers + 2;
+std::vector<ShopPage> ShopPages(const Game& g)
+{
+    std::vector<ShopPage> pages;
+    for (int i = 0; i < Game::MaxPlayers; ++i)
+        if (g.PlayerActive(i) && !g.PlayerIsCpu(i)) pages.push_back({ ShopPageKind::Player, i });
+    pages.push_back({ ShopPageKind::WagonUpgrades, -1 });
+    pages.push_back({ ShopPageKind::WagonAdd, -1 });
+    return pages;
+}
+// 1ページぶんの強化の一覧
+std::vector<Upgrade> ShopItems(ShopPageKind kind)
 {
     std::vector<Upgrade> items;
     for (int i = 0; i < kUpgradeCount; ++i)
-        if (UpgradePage((Upgrade)i) == page) items.push_back((Upgrade)i);
+        if (UpgradePageKind((Upgrade)i) == kind) items.push_back((Upgrade)i);
     return items;
 }
-
 // exe のあるフォルダ (末尾に \ を含む)
 std::wstring ExeDirectory()
 {
@@ -109,14 +128,14 @@ void ItemInfo(Item it, Str& name, cfg::Rgb& color)
 }
 
 // ショップで見せる、強化後の今の性能
-void CurrentValueText(const Game& g, Upgrade u, wchar_t* out, size_t size)
+void CurrentValueText(const Game& g, Upgrade u, int player, wchar_t* out, size_t size)
 {
     const float percent = (float)cfg::kPercent;
     switch (u) {
-    case Upgrade::MoveSpeed:      swprintf_s(out, size, Tr(Str::NowMultiplier), g.MoveSpeedMultiplier());                  break;
-    case Upgrade::CarryCapacity:  swprintf_s(out, size, Tr(Str::NowCount),      g.CarryMax());                             break;
-    case Upgrade::HarvestYield:   swprintf_s(out, size, Tr(Str::NowPercent),    (int)(g.YieldChance() * percent + cfg::kHalf)); break;
-    case Upgrade::SmashChance:    swprintf_s(out, size, Tr(Str::NowPercent),    (int)(g.SmashChance() * percent + cfg::kHalf)); break;
+    case Upgrade::MoveSpeed:      swprintf_s(out, size, Tr(Str::NowMultiplier), g.MoveSpeedMultiplier(player));                  break;
+    case Upgrade::CarryCapacity:  swprintf_s(out, size, Tr(Str::NowCount),      g.CarryMax(player));                             break;
+    case Upgrade::HarvestYield:   swprintf_s(out, size, Tr(Str::NowPercent),    (int)(g.YieldChance(player) * percent + cfg::kHalf)); break;
+    case Upgrade::SmashChance:    swprintf_s(out, size, Tr(Str::NowPercent),    (int)(g.SmashChance(player) * percent + cfg::kHalf)); break;
     case Upgrade::CraftSpeed:     swprintf_s(out, size, Tr(Str::NowSeconds),    g.CraftSeconds());                         break;
     case Upgrade::TrackCapacity:  swprintf_s(out, size, Tr(Str::NowCount),      g.CrafterCapacity());                      break;
     case Upgrade::CargoCapacity:  swprintf_s(out, size, Tr(Str::NowCount),      g.CargoCapacity());                        break;
@@ -251,6 +270,7 @@ void App::Enter(Scene s)
     switch (s) {
     case Scene::Title:
         input_.ClearPlayers(game_);                     // プレイヤー全員を退出
+        game_.ClearCpus();
         tutorial_ = false;
         ApplyDifficulty();
         game_.Reset((uint32_t)GetTickCount());          // 背景に見せるマップ
@@ -262,10 +282,13 @@ void App::Enter(Scene s)
             tutorial_ = false;
             ApplyDifficulty();                                                          // 選んだ難易度 (カスタムなら初期強化も)
             game_.Reset((uint32_t)GetTickCount());
+            game_.ClearCpus();                                                          // 設定した CPU を後ろのスロットから入れる (人は前から入る)
+            for (int i = 0; i < cfg::kMaxCpuPlayers; ++i) game_.AddCpu((CpuRole)settings_.cpuRoles[i]);
             break;
         case StartMode::Tutorial:                                                       // チュートリアルの専用ステージ
             tutorial_ = true;
             StartTutorialProgress();
+            game_.ClearCpus();                                                          // チュートリアルは CPU なし
             game_.StartTutorial((uint32_t)GetTickCount());
             break;
         case StartMode::Next:  game_.NextStage((uint32_t)GetTickCount());    break;     // 次のステージ (スコア・在庫を引き継ぎ)
@@ -313,7 +336,7 @@ void App::CloseSettings()
 {
     settings_.Save(settingsPath_);
     GoTo(settingsReturn_);
-    cursor_ = (settingsReturn_ == Scene::Title) ? kTitleSettings : kPauseSettings;   // 開いた項目にカーソルを戻す
+    cursor_ = (settingsReturn_ == Scene::Title) ? (int)kTitleSettings : (int)kPauseSettings;   // 開いた項目にカーソルを戻す
 }
 
 // シーンに合わせた BGM: タイトル/設定(ゲーム外) = メニュー曲, ゲーム中/ポーズ = ゲーム曲, 結果画面 = 無し
@@ -462,7 +485,7 @@ void App::UpdatePlaying(float dt, bool canInput)
     }
 
     // 誰も参加していない間 (全員が退出/切断) は進行を止めて、参加を待つ
-    if (fade_ != Fade::Out && game_.PlayerCount() > 0) game_.Update(dt, in);
+    if (fade_ != Fade::Out && game_.HumanCount() > 0) game_.Update(dt, in);
     const std::vector<GameEvent> events = PlayGameEvents();
     if (tutorial_) AdvanceTutorial(events, false);
 
@@ -624,6 +647,13 @@ void App::UpdateSettings(const MenuInput& mi)
     case kRowCustom:                                            // カスタム難易度の編集画面へ
         if (mi.confirm) { audio_.PlaySfx(Sfx::Confirm); OpenCustom(Scene::Settings); return; }
         break;
+    case kRowCpu1: case kRowCpu2: case kRowCpu3:                // CPU の役割: 左右か決定で なし → 採掘 → レール敷設 → 爆破
+        if (dir != 0 || mi.confirm) {
+            int& role = settings_.cpuRoles[cursor_ - kRowCpu1];
+            role = (role + (dir != 0 ? dir : 1) + cfg::kCpuRoleKinds) % cfg::kCpuRoleKinds;
+            changed = true;
+        }
+        break;
     case kRowMaster:     stepVolume(settings_.masterVolume); break;
     case kRowMusic:      stepVolume(settings_.musicVolume);  break;
     case kRowSfx:        stepVolume(settings_.sfxVolume);    break;
@@ -737,7 +767,7 @@ void App::CloseCustom()
 {
     settings_.Save(settingsPath_);
     GoTo(customReturn_);
-    cursor_ = (customReturn_ == Scene::Title) ? kTitleDifficulty : kRowCustom;     // 開いた項目にカーソルを戻す
+    cursor_ = (customReturn_ == Scene::Title) ? (int)kTitleDifficulty : (int)kRowCustom;     // 開いた項目にカーソルを戻す
 }
 
 void App::UpdateCustom(const MenuInput& mi)
@@ -811,24 +841,29 @@ void App::UpdateResult(const MenuInput& mi)
 
 void App::UpdateShop(const MenuInput& mi)
 {
-    // 今のページの項目 + 操作 2つ (次のステージへ / タイトルへ)
-    const std::vector<Upgrade> items = ShopItems(shopPage_);
+    // ページ: 人ごとのページ → 車両強化 → 車両追加。今のページの項目 + 操作 2つ (次のステージへ / タイトルへ)
+    const std::vector<ShopPage> pages = ShopPages(game_);
+    const int pageCount = (int)pages.size();
+    shopPage_ = std::min(std::max(shopPage_, 0), pageCount - 1);         // 人が抜けてページが減っても はみ出さない
+    const ShopPage page = pages[shopPage_];
+    const std::vector<Upgrade> items = ShopItems(page.kind);
     const int itemCount = (int)items.size();
     MoveCursor(mi, itemCount + 2);
 
     // 左右でページ切替 (ページごとに項目の数が違うので、カーソルがはみ出さないようにする)
     const int dir = (mi.right ? 1 : 0) - (mi.left ? 1 : 0);
     if (dir != 0) {
-        shopPage_ = (shopPage_ + dir + kShopPageCount) % kShopPageCount;
-        cursor_ = std::min(cursor_, (int)ShopItems(shopPage_).size() + 1);
+        shopPage_ = (shopPage_ + dir + pageCount) % pageCount;
+        cursor_ = std::min(cursor_, (int)ShopItems(pages[shopPage_].kind).size() + 1);
         audio_.PlaySfx(Sfx::Select);
         return;
     }
     if (!mi.confirm) return;
 
-    if (cursor_ < itemCount) {                                              // 強化・車両を購入
-        if (game_.BuyUpgrade(items[cursor_])) audio_.PlaySfx(Sfx::Buy);
-        else                                  audio_.PlaySfx(Sfx::Deny);    // ボルト不足 / 最大レベル / 前提の車両が無い
+    if (cursor_ < itemCount) {                                              // 強化・車両を購入 (プレイヤーの強化は そのページのプレイヤーのボルトで)
+        const int player = (page.kind == ShopPageKind::Player) ? page.player : -1;
+        if (game_.BuyUpgrade(items[cursor_], player)) audio_.PlaySfx(Sfx::Buy);
+        else                                          audio_.PlaySfx(Sfx::Deny);    // ボルト不足 / 最大レベル / 前提の車両が無い
         return;
     }
     audio_.PlaySfx(Sfx::Confirm);
@@ -905,7 +940,7 @@ void App::DrawTitleUi()
 {
     ui_.Rect(r_, 0, 0, ui_.Width(), ui_.Height(), ToColor(ui::kTitleDim), ui::kZDim);   // 背景を少し暗くする
 
-    ui_.TextCenter(r_, "UNRAILED", ui::kTitleLogoY, ui::kTitleLogoPx, ToColor(ui::kColorGold));    // ロゴは両言語とも同じ
+    ui_.TextCenter(r_, "LAY", ui::kTitleLogoY, ui::kTitleLogoPx, ToColor(ui::kColorGold));    // ロゴは両言語とも同じ
     ui_.TextCenter(r_, Tr(Str::TitleSubtitle), ui::kTitleSubY, ui::kTitleSubPx, ToColor(ui::kColorWhite));
 
     // メニュー: 難易度の行は「難易度: ノーマル」のように今の値を見せる (左右で変更、カスタムは決定で編集)
@@ -930,7 +965,7 @@ void App::DrawPlayingUi()
 
     // ---- 大きな表示 (最優先で先に出す) ----
     // 誰も参加していない時は参加を促す
-    if (game_.PlayerCount() == 0 && BlinkOn(time_))
+    if (game_.HumanCount() == 0 && BlinkOn(time_))
         ui_.TextCenter(r_, Tr(Str::JoinPrompt), ui::kBannerY, ui::kJoinPromptPx, ToColor(ui::kColorWhite));
 
     // ステージ開始直後は「STAGE n」 (チュートリアルでは出さない)
@@ -962,7 +997,7 @@ void App::DrawPlayingUi()
 
     // レール作成車両の線路 / 線路の長さ / 列車 / ボルト (ショップで使える数)
     swprintf_s(buf, Tr(Str::HudLine2),
-               game_.Tracks(), game_.CrafterCapacity(), game_.PathLength(), Game::W, game_.TrainSpeed(), game_.Bolts());
+               game_.Tracks(), game_.CrafterCapacity(), game_.PathLength(), Game::W, game_.TrainSpeed(), game_.TrainBolts());
     ui_.Text(r_, buf, ui::kHudX, ui::kHudLine2Y, ui::kHudLine2Px, ToColor(ui::kColorGray));
 
     // 列車の状態: 減速中 (ブレーキ結晶 / 橋) とダイナマイトの本数
@@ -1002,7 +1037,8 @@ void App::DrawPlayingUi()
         ui_.Rect(r_, x, rowY, ui::kHudSwatchSize, ui::kHudSwatchSize, ToColor(cfg::kPlayerColors[i]), ui::kZText);
         x += ui::kHudSwatchSize + ui::kHudSwatchGap;
 
-        swprintf_s(buf, L"P%d", i + 1);
+        if (game_.PlayerIsCpu(i)) swprintf_s(buf, Tr(Str::HudCpuLabel), i + 1);
+        else                      swprintf_s(buf, L"P%d", i + 1);
         ui_.Text(r_, buf, x, rowY, ui::kHudPlayerPx, ToColor(ui::kColorWhite));
         x += ui_.TextWidth(buf, ui::kHudPlayerPx) + ui::kHudSwatchGap;
 
@@ -1010,7 +1046,11 @@ void App::DrawPlayingUi()
         x += ui::kHudSwatchSize + ui::kHudSwatchGap;
 
         if (held.item == Item::None) swprintf_s(buf, L"%ls", Tr(itemName));
-        else                         swprintf_s(buf, Tr(Str::HudHeld), Tr(itemName), held.count, game_.CarryMax());
+        else                         swprintf_s(buf, Tr(Str::HudHeld), Tr(itemName), held.count, game_.CarryMax(i));
+        wchar_t extra[kTextBufferSize];                                     // 人はそのプレイヤーのボルト、CPU は役割
+        if (game_.PlayerIsCpu(i)) swprintf_s(extra, L"  %ls", Tr(kCpuRoleNames[(int)game_.PlayerRole(i)]));
+        else                      swprintf_s(extra, Tr(Str::HudPlayerBolt), game_.PlayerBolts(i));
+        wcscat_s(buf, extra);
         ui_.Text(r_, buf, x, rowY, ui::kHudPlayerPx,
                  ToColor(held.item == Item::None ? ui::kColorGray : ui::kColorWhite));
         rowY += ui::kHudPlayerStep;
@@ -1208,7 +1248,13 @@ void App::DrawSettingsUi()
         const XMFLOAT4 color = ToColor(selected ? ui::kColorGold : ui::kColorWhite);
 
         if (selected) ui_.Text(r_, L">", panelX - ui_.MarkerWidth(px), y, px, color);   // 選択中の印
-        ui_.Text(r_, Tr(kRowLabels[row]), panelX, y, px, color);
+        if (row >= kRowCpu1 && row <= kRowCpu3) {                            // 「CPU 1」のように番号をつける
+            wchar_t label[kTextBufferSize];
+            swprintf_s(label, Tr(Str::RowCpu), row - kRowCpu1 + 1);
+            ui_.Text(r_, label, panelX, y, px, color);
+        } else {
+            ui_.Text(r_, Tr(kRowLabels[row]), panelX, y, px, color);
+        }
 
         const float valueX = panelX + ui::kSettingsValueOffset;
         switch (row) {
@@ -1218,6 +1264,8 @@ void App::DrawSettingsUi()
         case kRowLanguage:   ui_.Text(r_, Tr(settings_.language == Language::Japanese ? Str::LangJapanese : Str::LangEnglish),
                                       valueX, y, px, color); break;
         case kRowDifficulty: ui_.Text(r_, Tr(kDifficultyNames[settings_.difficulty]), valueX, y, px, color); break;
+        case kRowCpu1: case kRowCpu2: case kRowCpu3:
+            ui_.Text(r_, Tr(kCpuRoleNames[settings_.cpuRoles[row - kRowCpu1]]), valueX, y, px, color); break;
         case kRowMaster:     DrawVolumeBar(valueX, y, settings_.masterVolume, selected); break;
         case kRowMusic:      DrawVolumeBar(valueX, y, settings_.musicVolume,  selected); break;
         case kRowSfx:        DrawVolumeBar(valueX, y, settings_.sfxVolume,    selected); break;
@@ -1227,28 +1275,42 @@ void App::DrawSettingsUi()
     ui_.TextCenter(r_, Tr(Str::SettingsHint), ui::kSettingsHintY, ui::kHintPx, ToColor(ui::kColorGray));
 }
 
-// 強化ショップ: 上のタブ (プレイヤー / 車両強化 / 車両追加) を左右で切り替え、
-// 下に そのページの強化を並べる。ボルトで買い、レベルバーで現在の強さを見る
+// 強化ショップ: 上のタブ (人ごと / 車両強化 / 車両追加) を左右で切り替え、
+// 下に そのページの強化を並べる。プレイヤーの強化はプレイヤーごと (そのプレイヤーのボルト)、車両は列車用ボルトで買う
 void App::DrawShopUi()
 {
     ui_.Rect(r_, 0, 0, ui_.Width(), ui_.Height(), ToColor(ui::kSettingsDim), ui::kZDim);
     ui_.TextCenter(r_, Tr(Str::ShopTitle), ui::kShopTitleY, ui::kShopTitlePx, ToColor(ui::kColorGold));
 
+    const std::vector<ShopPage> pages = ShopPages(game_);
+    const int pageCount = (int)pages.size();
+    const int pageIndex = std::min(std::max(shopPage_, 0), pageCount - 1);
+    const ShopPage page = pages[pageIndex];
+    const bool playerPage = (page.kind == ShopPageKind::Player);
+    const int player = playerPage ? page.player : -1;
+
     wchar_t buf[kTextBufferSize];
-    swprintf_s(buf, Tr(Str::ResultBolts), game_.Bolts());                   // 「ボルト: n」
-    ui_.TextCenter(r_, buf, ui::kShopBoltsY, ui::kShopBoltsPx, ToColor(ui::kColorGold));
+    // 今のページで使うボルト (プレイヤーのページ = そのプレイヤーのボルト / それ以外 = 列車用ボルト)
+    if (playerPage) swprintf_s(buf, Tr(Str::ShopBoltsPlayer), page.player + 1, game_.PlayerBolts(page.player));
+    else            swprintf_s(buf, Tr(Str::ShopBoltsTrain), game_.TrainBolts());
+    ui_.TextCenter(r_, buf, ui::kShopBoltsY, ui::kShopBoltsPx,
+                   ToColor(playerPage ? cfg::kPlayerColors[page.player] : ui::kColorGold));
 
     // ページのタブ (今のページだけ金色)
-    float totalW = ui::kShopTabGap * (float)(kShopPageCount - 1);
-    for (int i = 0; i < kShopPageCount; ++i) totalW += ui_.TextWidth(Tr(kShopPageNames[i]), ui::kShopTabPx);
+    wchar_t names[kMaxShopPages][kTextBufferSize];
+    float totalW = ui::kShopTabGap * (float)(pageCount - 1);
+    for (int i = 0; i < pageCount; ++i) {
+        if (pages[i].kind == ShopPageKind::Player) swprintf_s(names[i], Tr(Str::ShopPagePlayer), pages[i].player + 1);
+        else swprintf_s(names[i], L"%ls", Tr(pages[i].kind == ShopPageKind::WagonUpgrades ? Str::ShopPageWagonUpgrades : Str::ShopPageWagons));
+        totalW += ui_.TextWidth(names[i], ui::kShopTabPx);
+    }
     float tabX = (ui_.Width() - totalW) * cfg::kHalf;
-    for (int i = 0; i < kShopPageCount; ++i) {
-        ui_.Text(r_, Tr(kShopPageNames[i]), tabX, ui::kShopTabY, ui::kShopTabPx,
-                 ToColor(i == shopPage_ ? ui::kColorGold : ui::kColorBarOff));
-        tabX += ui_.TextWidth(Tr(kShopPageNames[i]), ui::kShopTabPx) + ui::kShopTabGap;
+    for (int i = 0; i < pageCount; ++i) {
+        ui_.Text(r_, names[i], tabX, ui::kShopTabY, ui::kShopTabPx, ToColor(i == pageIndex ? ui::kColorGold : ui::kColorBarOff));
+        tabX += ui_.TextWidth(names[i], ui::kShopTabPx) + ui::kShopTabGap;
     }
 
-    const std::vector<Upgrade> items = ShopItems(shopPage_);
+    const std::vector<Upgrade> items = ShopItems(page.kind);
     const float panelX = (ui_.Width() - ui::kShopPanelWidth) * cfg::kHalf;  // 項目の並びを画面中央に置く
     const float px = ui::kShopTextPx;
     float y = ui::kShopTopY;
@@ -1264,7 +1326,7 @@ void App::DrawShopUi()
         ui_.Text(r_, Tr(info.name), panelX, y, px, color);
 
         // レベルバー (1マス = 1レベル)
-        const int level = game_.UpgradeLevel(u);
+        const int level = game_.UpgradeLevel(u, player);
         const cfg::Rgb& on = (info.kind == UpgradeKind::Player) ? ui::kColorGold
                            : (info.kind == UpgradeKind::Train)  ? ui::kColorGreen : ui::kColorCyan;
         for (int k = 0; k < info.maxLevel; ++k)
@@ -1272,7 +1334,7 @@ void App::DrawShopUi()
                      ui::kShopCellW, ui::kShopCellH, ToColor(k < level ? on : ui::kColorBarOff), ui::kZText);
 
         // 右端: 最大 / 購入済み / 前提の車両が無い / 値段 (買えれば白、ボルト不足なら赤)
-        const int cost = game_.UpgradeCost(u);
+        const int cost = game_.UpgradeCost(u, player);
         const float costX = panelX + ui::kShopCostOffset;
         if (cost < 0) {
             ui_.Text(r_, Tr(info.kind == UpgradeKind::Wagon ? Str::ShopOwned : Str::ShopMax), costX, y, px,
@@ -1281,7 +1343,7 @@ void App::DrawShopUi()
             ui_.Text(r_, Tr(Str::ShopLocked), costX, y, px, ToColor(ui::kColorRed));
         } else {
             swprintf_s(buf, Tr(Str::ShopCost), cost);
-            ui_.Text(r_, buf, costX, y, px, ToColor(game_.CanBuy(u) ? ui::kColorWhite : ui::kColorRed));
+            ui_.Text(r_, buf, costX, y, px, ToColor(game_.CanBuy(u, player) ? ui::kColorWhite : ui::kColorRed));
         }
         y += ui::kShopRowStep;
     }
@@ -1299,7 +1361,7 @@ void App::DrawShopUi()
     // 選んでいる強化の説明と、今の性能
     if (cursor_ < (int)items.size()) {
         wchar_t now[kTextBufferSize];
-        CurrentValueText(game_, items[cursor_], now, kTextBufferSize);
+        CurrentValueText(game_, items[cursor_], player, now, kTextBufferSize);
         swprintf_s(buf, Tr(Str::ShopDesc), Tr(kUpgradeInfo[(int)items[cursor_]].effect), now);
         ui_.TextCenter(r_, buf, ui::kShopDescY, ui::kHintPx, ToColor(ui::kColorWhite));
     }
@@ -1322,7 +1384,7 @@ void App::DrawResultUi(bool clear)
         ui_.TextCenter(r_, buf, ui::kResultLine1Y, ui::kResultLine1Px, ToColor(ui::kColorWhite));
     }
 
-    swprintf_s(buf, Tr(Str::ResultBolts), game_.Bolts());
+    swprintf_s(buf, Tr(Str::ResultBolts), game_.TrainBolts(), game_.PlayerBoltsTotal());
     ui_.TextCenter(r_, buf, ui::kResultLine2Y, ui::kResultLine2Px, ToColor(ui::kColorGold));
     swprintf_s(buf, Tr(Str::ResultScore), game_.Score());
     ui_.TextCenter(r_, buf, ui::kResultLine3Y, ui::kResultLine3Px, ToColor(ui::kColorWhite));

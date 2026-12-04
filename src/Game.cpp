@@ -215,16 +215,22 @@ void Game::ScatterResources()
     }
 }
 
+// ボルト: 草地にランダムに置く。半分はプレイヤー用 (拾った人のボルトになる)、残りは列車用 (チーム共有)
 void Game::ScatterBolts()
 {
     boltItems_.clear();
     const int minX = cfg::kResourceMinX, maxX = cfg::kResourceMaxX;
+    const int playerBolts = boltCount_ / 2;                          // プレイヤー用の数
     for (int attempt = 0; attempt < cfg::kBoltMaxAttempts && (int)boltItems_.size() < boltCount_; ++attempt) {
         const IVec2 c = { minX + (int)(Rand() % (maxX - minX + 1)), (int)(Rand() % H) };
         if (map_[c.z][c.x] != Tile::Grass) continue;                // 草地だけ
         bool taken = false;                                          // 同じマスに2個置かない
-        for (const IVec2& b : boltItems_) if (b.x == c.x && b.z == c.z) { taken = true; break; }
-        if (!taken) boltItems_.push_back(c);
+        for (const BoltItem& b : boltItems_) if (b.cell.x == c.x && b.cell.z == c.z) { taken = true; break; }
+        if (taken) continue;
+        BoltItem item;
+        item.cell = c;
+        item.forPlayer = (int)boltItems_.size() < playerBolts;
+        boltItems_.push_back(item);
     }
 }
 
@@ -237,7 +243,7 @@ void Game::ScatterCrystals()
         const IVec2 c = { minX + (int)(Rand() % (maxX - minX + 1)), (int)(Rand() % H) };
         if (map_[c.z][c.x] != Tile::Grass) continue;
         bool taken = false;
-        for (const IVec2& b : boltItems_) if (b.x == c.x && b.z == c.z) { taken = true; break; }
+        for (const BoltItem& b : boltItems_) if (b.cell.x == c.x && b.cell.z == c.z) { taken = true; break; }
         for (const IVec2& o : crystals_)  if (o.x == c.x && o.z == c.z) { taken = true; break; }
         if (!taken) crystals_.push_back(c);
     }
@@ -295,14 +301,23 @@ void Game::Reset(uint32_t seed)
 {
     stage_ = 1;
     scoreBase_ = 0;
-    bolts_ = 0;
+    trainBolts_ = 0;
     boltsCollected_ = 0;
-    // 強化も最初から: 普通は 0。カスタム難易度では、ゲーム内で選んだ「初期強化」から始める
-    for (int i = 0; i < kUpgradeCount; ++i)
-        upgradeLevel_[i] = (difficulty_ == cfg::kDifficultyCustom) ? customUpgrades_[i] : 0;
+    // 強化も最初から: 普通は 0。カスタム難易度では、ゲーム内で選んだ「初期強化」から始める。
+    //   プレイヤーの強化は、全員 (これから参加する人も) その初期値から始まる。車両の強化・車両は列車の強化になる
+    for (int i = 0; i < kUpgradeCount; ++i) {
+        const int level = (difficulty_ == cfg::kDifficultyCustom) ? customUpgrades_[i] : 0;
+        upgradeLevel_[i] = 0;
+        if (IsPlayerUpgrade((Upgrade)i)) initialPlayerUpgrades_[i] = level;
+        else                             upgradeLevel_[i] = level;
+    }
     cargoWood_ = cargoIron_ = 0;                                     // 最初からなので貨物も空
     dynamiteStock_ = 0;
-    for (Player& p : players_) p.held = HeldItem();                  // 誰も何も持っていない
+    for (Player& pl : players_) {
+        pl.held = HeldItem();                                        // 誰も何も持っていない
+        pl.bolts = 0;
+        for (int k = 0; k < kPlayerUpgradeCount; ++k) pl.upgrades[k] = initialPlayerUpgrades_[k];
+    }
     tutorial_ = false;
     StartStage(seed);
 }
@@ -332,12 +347,15 @@ void Game::NextStage(uint32_t seed)
 
 void Game::RestartStage(uint32_t seed)
 {
-    bolts_ = boltsAtStageStart_;         // このステージで増減した物は無かったことにする
+    trainBolts_ = boltsAtStageStart_;    // このステージで増減した物は無かったことにする
     boltsCollected_ = boltsCollectedAtStageStart_;
     cargoWood_ = cargoWoodAtStageStart_;
     cargoIron_ = cargoIronAtStageStart_;
     dynamiteStock_ = dynamiteAtStageStart_;
-    for (int i = 0; i < MaxPlayers; ++i) players_[i].held = heldAtStageStart_[i];
+    for (int i = 0; i < MaxPlayers; ++i) {
+        players_[i].held = heldAtStageStart_[i];
+        players_[i].bolts = playerBoltsAtStageStart_[i];
+    }
     StartStage(seed);
 }
 
@@ -356,8 +374,8 @@ void Game::StartStage(uint32_t seed)
     boltCount_       = dp.boltCount;
     trainAccel_      = dp.trainAccel;
     trainStartSpeed_ = std::min(dp.trainStartSpeed + speedStep, cfg::kTrainSpeedCap);
-    // 最高速も、「ふつう」との初速の差だけずらす (初速が速い難易度で、すぐ頭打ちにならないように)
-    const float normalStart = cfg::kDifficulty[cfg::kNormalDifficulty].trainStartSpeed;
+    // 最高速も、「ハード」(基準) との初速の差だけずらす (初速が速い難易度で、すぐ頭打ちにならないように)
+    const float normalStart = cfg::kDifficulty[cfg::kBaselineDifficulty].trainStartSpeed;
     trainMaxSpeed_   = std::min(cfg::kTrainMaxSpeed + (dp.trainStartSpeed - normalStart) + speedStep, cfg::kTrainSpeedCap);
 
     if (tutorial_) BuildTutorialStage();
@@ -371,6 +389,7 @@ void Game::StartStage(uint32_t seed)
     }
     RebuildTrain();                                                  // 買った車両を連結する
     explosions_.clear();
+    particles_.clear();
     slowTimer_ = 0;
     collectTimer_ = mineTimer_ = dynamiteTimer_ = 0;
     for (Player& pl : players_) pl.noPickupTimer = 0;
@@ -378,7 +397,9 @@ void Game::StartStage(uint32_t seed)
     crafterTracks_ = tutorial_ ? 0 : cfg::kInitialTracks;
     craftTimer_ = 0;
     groundItems_.clear();                                            // 落ちている物は前のステージのもの
-    boltsAtStageStart_ = bolts_;                                     // やり直し用に開始時の状態を覚えておく
+    SyncCpuUpgrades();                                               // CPU の強化は 1P と同じ
+    boltsAtStageStart_ = trainBolts_;                                // やり直し用に開始時の状態を覚えておく
+    for (int i = 0; i < MaxPlayers; ++i) playerBoltsAtStageStart_[i] = players_[i].bolts;
     boltsCollectedAtStageStart_ = boltsCollected_;
     cargoWoodAtStageStart_ = cargoWood_;
     cargoIronAtStageStart_ = cargoIron_;
@@ -393,28 +414,92 @@ void Game::StartStage(uint32_t seed)
     camX_ = cfg::kCamMinX;
 }
 
-// ---------------------------------------------------------------------------
-// プレイヤーの参加 / 退出
-// ---------------------------------------------------------------------------
+// 空きスロットに参加する (人)。空きが無い時は CPU を1人外して、その場所に入る。
+//   途中から参加した人の強化は、1P (最初に参加している人) の強化をそのまま引き継ぐ
 int Game::AddPlayer()
 {
-    int ref = -1;                                                    // 既存プレイヤーの近くに出現させる
-    for (int i = 0; i < MaxPlayers; ++i) if (players_[i].active) { ref = i; break; }
-    for (int i = 0; i < MaxPlayers; ++i) {
+    int ref = -1;                                                    // 既存の人 (CPU でない) の近くに出現させる / 強化を引き継ぐ
+    for (int i = 0; i < MaxPlayers; ++i) if (players_[i].active && !players_[i].cpu) { ref = i; break; }
+    int slot = -1;
+    for (int i = 0; i < MaxPlayers; ++i) if (!players_[i].active) { slot = i; break; }
+    if (slot < 0) {                                                  // 満員: CPU がいれば後ろの 1人と入れ替わる
+        for (int i = MaxPlayers - 1; i >= 0; --i)
+            if (players_[i].active && players_[i].cpu) { slot = i; break; }
+    }
+    if (slot < 0) return -1;                                         // 全員が人で満員
+
+    Player& p = players_[slot];
+    p.active = true;
+    p.cpu = false;
+    p.role = CpuRole::None;
+    p.face = { 1, 0 };
+    p.held = HeldItem();
+    p.bolts = 0;
+    p.noPickupTimer = 0;
+    for (int k = 0; k < kPlayerUpgradeCount; ++k)
+        p.upgrades[k] = (ref >= 0) ? players_[ref].upgrades[k] : initialPlayerUpgrades_[k];
+    if (ref >= 0) { p.px = players_[ref].px; p.pz = players_[ref].pz; }
+    else          { p.px = cfg::kSpawn[slot].x; p.pz = cfg::kSpawn[slot].z; }
+    return slot;
+}
+
+int Game::HumanCount() const
+{
+    int n = 0;
+    for (const Player& p : players_) if (p.active && !p.cpu) ++n;
+    return n;
+}
+
+int Game::PlayerBoltsTotal() const
+{
+    int n = 0;
+    for (const Player& p : players_) if (p.active) n += p.bolts;
+    return n;
+}
+
+// CPU を入れる: 空いているスロットのうち一番後ろ (人は前から入るので、人が入りやすい)
+int Game::AddCpu(CpuRole role)
+{
+    if (role == CpuRole::None) return -1;
+    for (int i = MaxPlayers - 1; i >= 0; --i) {
         if (players_[i].active) continue;
         Player& p = players_[i];
         p.active = true;
+        p.cpu = true;
+        p.role = role;
         p.face = { 1, 0 };
-        if (ref >= 0) { p.px = players_[ref].px; p.pz = players_[ref].pz; }
-        else          { p.px = cfg::kSpawn[i].x; p.pz = cfg::kSpawn[i].z; }
+        p.held = HeldItem();
+        p.bolts = 0;
+        p.cpuTimer = 0;
+        p.noPickupTimer = 0;
+        p.px = cfg::kSpawn[i].x;
+        p.pz = cfg::kSpawn[i].z;
+        SyncCpuUpgrades();
         return i;
     }
-    return -1;                                                       // 満員
+    return -1;
+}
+
+void Game::ClearCpus()
+{
+    for (Player& p : players_) if (p.cpu) { p.active = false; p.cpu = false; p.role = CpuRole::None; }
+}
+
+// CPU の強化は 1P (最初の人) と同じにする。人がいなければ ゲーム開始時の強化
+void Game::SyncCpuUpgrades()
+{
+    int ref = -1;
+    for (int i = 0; i < MaxPlayers; ++i) if (players_[i].active && !players_[i].cpu) { ref = i; break; }
+    for (Player& p : players_) {
+        if (!p.cpu) continue;
+        for (int k = 0; k < kPlayerUpgradeCount; ++k)
+            p.upgrades[k] = (ref >= 0) ? players_[ref].upgrades[k] : initialPlayerUpgrades_[k];
+    }
 }
 
 void Game::RemovePlayer(int idx)
 {
-    if (idx >= 0 && idx < MaxPlayers) players_[idx].active = false;
+    if (idx >= 0 && idx < MaxPlayers) { players_[idx].active = false; players_[idx].cpu = false; }
 }
 
 int Game::PlayerCount() const
@@ -466,21 +551,21 @@ bool Game::CanPlace(IVec2 c) const
     return std::abs(end.x - c.x) + std::abs(end.z - c.z) == 1;       // 上下左右のどれかで隣接
 }
 
-// プレイヤーが近づいたボルトと、ブレーキ結晶を拾う
-void Game::CollectBolts(const Player& p)
+// プレイヤーが近づいたボルトと、ブレーキ結晶を拾う。
+//   列車用ボルト → チーム共有の列車用ボルト / プレイヤー用ボルト → 拾った人のボルト (CPU は拾わない)
+void Game::CollectBolts(Player& p)
 {
     const float r2 = cfg::kBoltPickupRadius * cfg::kBoltPickupRadius;
     for (size_t b = 0; b < boltItems_.size(); ) {
-        const float dx = (float)boltItems_[b].x - p.px, dz = (float)boltItems_[b].z - p.pz;
-        if (dx * dx + dz * dz <= r2) {
-            boltItems_[b] = boltItems_.back();                       // 最後の要素で埋めて削除
-            boltItems_.pop_back();
-            ++bolts_;
-            ++boltsCollected_;
-            Emit(GameEvent::Bolt);
-        } else {
-            ++b;
-        }
+        const BoltItem item = boltItems_[b];
+        const float dx = (float)item.cell.x - p.px, dz = (float)item.cell.z - p.pz;
+        if (dx * dx + dz * dz > r2 || (item.forPlayer && p.cpu)) { ++b; continue; }
+        boltItems_[b] = boltItems_.back();                           // 最後の要素で埋めて削除
+        boltItems_.pop_back();
+        if (item.forPlayer) ++p.bolts;
+        else                ++trainBolts_;
+        ++boltsCollected_;
+        Emit(GameEvent::Bolt);
     }
     // ブレーキ結晶: 拾うと列車が一定時間 遅くなる
     for (size_t c = 0; c < crystals_.size(); ) {
@@ -737,7 +822,7 @@ void Game::RespawnPlayer(int idx)
 // 手が空いている、または同じ種類の物で持てる数に余裕がある
 bool Game::CanCarry(const Player& p, Item it) const
 {
-    return p.held.item == Item::None || (p.held.item == it && p.held.count < CarryMax());
+    return p.held.item == Item::None || (p.held.item == it && p.held.count < CarryMax(PlayerIndex(p)));
 }
 
 void Game::Give(Player& p, Item it)
@@ -792,7 +877,7 @@ void Game::TakeTracks(Player& p)
 {
     if (!CanCarry(p, Item::Track)) { Emit(GameEvent::Deny); return; }
     const int have = (p.held.item == Item::Track) ? p.held.count : 0;
-    const int moved = std::min(CarryMax() - have, crafterTracks_);
+    const int moved = std::min(CarryMax(PlayerIndex(p)) - have, crafterTracks_);
     if (moved <= 0) { Emit(GameEvent::Deny); return; }               // 線路がまだ出来ていない
     crafterTracks_ -= moved;
     p.held.item = Item::Track;
@@ -800,36 +885,73 @@ void Game::TakeTracks(Player& p)
     Emit(GameEvent::Pickup);
 }
 
+// 採取する 木・岩 を探す。
+//   向いているマスの 木・岩 を優先する。無ければ、向いている先 (kHarvestProbeDistance) の点から
+//   kHarvestRadius 以内にある 木・岩 のうち、持てる物で一番近い物を選ぶ (狙いが多少ずれても採取できる)
+bool Game::FindHarvestTarget(const Player& p, IVec2& out) const
+{
+    auto isTarget = [&](IVec2 c) {
+        return InBounds(c) && (map_[c.z][c.x] == Tile::Tree || map_[c.z][c.x] == Tile::Rock);
+    };
+    const IVec2 faced = FaceCell(p);
+    if (isTarget(faced)) { out = faced; return true; }
+
+    const float probeX = p.px + (float)p.face.x * cfg::kHarvestProbeDistance;
+    const float probeZ = p.pz + (float)p.face.z * cfg::kHarvestProbeDistance;
+    const float r2 = cfg::kHarvestRadius * cfg::kHarvestRadius;
+    const int range = (int)ceilf(cfg::kHarvestRadius) + 1;
+    const int baseX = (int)floorf(probeX + cfg::kHalf), baseZ = (int)floorf(probeZ + cfg::kHalf);
+
+    bool found = false, bestCarry = false;
+    float bestD2 = std::numeric_limits<float>::max();
+    for (int dz = -range; dz <= range; ++dz)
+    for (int dx = -range; dx <= range; ++dx) {
+        const IVec2 cell = { baseX + dx, baseZ + dz };
+        if (!isTarget(cell)) continue;
+        const float ex = (float)cell.x - probeX, ez = (float)cell.z - probeZ;
+        const float d2 = ex * ex + ez * ez;
+        if (d2 > r2) continue;
+        const bool carry = CanCarry(p, map_[cell.z][cell.x] == Tile::Tree ? Item::Wood : Item::Iron);
+        if (!found || (carry && !bestCarry) || (carry == bestCarry && d2 < bestD2)) {   // 持てる物を優先、同じなら近い方
+            found = true; bestCarry = carry; bestD2 = d2; out = cell;
+        }
+    }
+    return found;
+}
+
 // 向いているマスの 落ちている物 / 木・岩 を拾う。手がふさがっている (別の種類を持っている / 持てる数いっぱい) と拾えない
 //   木・岩は 1個拾える。強化の確率で 1個増え、持ちきれない分はその場に落ちる。
 //   さらに強化の確率で、隣の木・岩も一緒に壊れる (壊れた物は地面に落ちる)
+//   木・岩は、向いているマスだけでなく 向いている先の少し広い範囲から選ぶ (FindHarvestTarget)
 void Game::HarvestFacing(Player& p)
 {
-    const IVec2 c = FaceCell(p);
-    if (!InBounds(c)) return;
+    const IVec2 faced = FaceCell(p);
+    if (!InBounds(faced)) return;
 
-    const int ground = FindGroundItem(c);                            // 落ちている物があれば先にそれを拾う
+    const int ground = FindGroundItem(faced);                        // 落ちている物があれば先にそれを拾う
     if (ground >= 0) { PickUpGround(p, ground); return; }
 
+    IVec2 c;
+    if (!FindHarvestTarget(p, c)) {
+        if (map_[faced.z][faced.x] == Tile::HardRock) Emit(GameEvent::Deny);   // 壊れない岩は拾えない
+        return;                                                      // 何も無い
+    }
     Tile& t = map_[c.z][c.x];
-    Item it = Item::None;
-    if (t == Tile::Tree) it = Item::Wood;
-    else if (t == Tile::Rock) it = Item::Iron;
-    else if (t == Tile::HardRock) { Emit(GameEvent::Deny); return; }   // 壊れない岩は拾えない
-    if (it == Item::None) return;                                    // 何も無いマス
+    const Item it = (t == Tile::Tree) ? Item::Wood : Item::Iron;
 
     if (!CanCarry(p, it)) { Emit(GameEvent::Deny); return; }
 
-    const int gain = 1 + (Rand01() < YieldChance() ? 1 : 0);         // 獲得個数 (確率で +1)
+    const int gain = 1 + (Rand01() < YieldChance(PlayerIndex(p)) ? 1 : 0);   // 獲得個数 (確率で +1)
+    SpawnTileBreakFx(c, t);                                          // 壊れる時の破片
     t = Tile::Grass;
     const int have = (p.held.item == it) ? p.held.count : 0;
-    const int take = std::min(gain, CarryMax() - have);              // 手に持てる分
+    const int take = std::min(gain, CarryMax(PlayerIndex(p)) - have);        // 手に持てる分
     p.held.item = it;
     p.held.count = have + take;
     if (gain > take) AddGroundItem(c, it, gain - take);              // 持ちきれない分は足元に落ちる
     Emit(GameEvent::Harvest);
 
-    SmashNeighbors(c);
+    SmashNeighbors(c, p);
 }
 
 // 持っている物を、向いているマスの地面に置く (歩ける場所で、別の種類の山が無い所だけ)
@@ -863,6 +985,7 @@ void Game::PlaceFacing(Player& p)
         if (p.held.item == Item::Wood && p.held.count >= cfg::kWoodPerBridge) {
             for (int k = 0; k < cfg::kWoodPerBridge; ++k) TakeOne(p);   // 持っている木を使う
             t = Tile::Bridge;
+            SpawnBridgeFx(c);                                        // 水しぶき・板・波紋
             Emit(GameEvent::BuildBridge);
         } else {
             Emit(GameEvent::Deny);                                   // 木を持っていないと橋は架けられない
@@ -900,7 +1023,7 @@ bool Game::PickUpGround(Player& p, int index)
     GroundItem& g = groundItems_[index];
     if (!CanCarry(p, g.stack.item)) { Emit(GameEvent::Deny); return false; }
     const int have = (p.held.item == g.stack.item) ? p.held.count : 0;
-    const int take = std::min(g.stack.count, CarryMax() - have);
+    const int take = std::min(g.stack.count, CarryMax(PlayerIndex(p)) - have);
     p.held.item = g.stack.item;
     p.held.count = have + take;
     g.stack.count -= take;
@@ -909,16 +1032,18 @@ bool Game::PickUpGround(Player& p, int index)
     return true;
 }
 
-// 採取した場所 c の上下左右の 木・岩 が、強化の確率で一緒に壊れる。壊れた物は 1個地面に落ちる
-void Game::SmashNeighbors(IVec2 c)
+// 採取した場所 c の上下左右の 木・岩 が、採取した人の強化の確率で一緒に壊れる。壊れた物は 1個地面に落ちる
+void Game::SmashNeighbors(IVec2 c, const Player& p)
 {
+    const float chance = SmashChance(PlayerIndex(p));
     for (const IVec2& d : kNeighbors) {
         const IVec2 n = { c.x + d.x, c.z + d.z };
         if (!InBounds(n)) continue;
         Tile& t = map_[n.z][n.x];
         if (t != Tile::Tree && t != Tile::Rock) continue;            // 壊れない岩・水などは対象外
-        if (Rand01() >= SmashChance()) continue;
+        if (Rand01() >= chance) continue;
         AddGroundItem(n, (t == Tile::Tree) ? Item::Wood : Item::Iron, 1);
+        SpawnTileBreakFx(n, t);
         t = Tile::Grass;
         Emit(GameEvent::Smash);
     }
@@ -926,44 +1051,60 @@ void Game::SmashNeighbors(IVec2 c)
 
 // ---------------------------------------------------------------------------
 // 強化 (ショップ) と、強化を反映した性能
+//   プレイヤーの強化はプレイヤーごと (そのプレイヤーのボルトで買う)。車両の強化と車両は列車の物 (列車用ボルトで買う)
 // ---------------------------------------------------------------------------
-int Game::UpgradeCost(Upgrade u) const
+int Game::UpgradeLevel(Upgrade u, int player) const
 {
-    const int level = upgradeLevel_[(int)u];
+    if (IsPlayerUpgrade(u)) return (player >= 0 && player < MaxPlayers) ? players_[player].upgrades[(int)u] : 0;
+    return upgradeLevel_[(int)u];
+}
+
+int Game::UpgradeCost(Upgrade u, int player) const
+{
+    const int level = UpgradeLevel(u, player);
     if (level >= kUpgradeInfo[(int)u].maxLevel) return -1;           // 最大レベル
     return UpgradeCostAt(u, level);
 }
 
-bool Game::CanBuy(Upgrade u) const
+bool Game::CanBuy(Upgrade u, int player) const
 {
-    const int cost = UpgradeCost(u);
-    return cost >= 0 && bolts_ >= cost && IsUpgradeAvailable(u);
+    const int cost = UpgradeCost(u, player);
+    if (cost < 0 || !IsUpgradeAvailable(u)) return false;
+    if (IsPlayerUpgrade(u))                                          // プレイヤーの強化: そのプレイヤーのボルトで
+        return player >= 0 && player < MaxPlayers && players_[player].active && players_[player].bolts >= cost;
+    return trainBolts_ >= cost;                                      // 列車・車両: 列車用ボルトで
 }
 
-bool Game::BuyUpgrade(Upgrade u)
+bool Game::BuyUpgrade(Upgrade u, int player)
 {
-    if (!CanBuy(u)) return false;
-    bolts_ -= UpgradeCost(u);
-    ++upgradeLevel_[(int)u];
-    RebuildTrain();                                                  // 車両を買った時は、すぐ列車に連結する
+    if (!CanBuy(u, player)) return false;
+    const int cost = UpgradeCost(u, player);
+    if (IsPlayerUpgrade(u)) {
+        players_[player].bolts -= cost;
+        ++players_[player].upgrades[(int)u];
+    } else {
+        trainBolts_ -= cost;
+        ++upgradeLevel_[(int)u];
+        RebuildTrain();                                              // 車両を買った時は、すぐ列車に連結する
+    }
     return true;
 }
 
-float Game::MoveSpeedMultiplier() const
+float Game::MoveSpeedMultiplier(int player) const
 {
-    return cfg::upgrade::kBaseMultiplier + (float)upgradeLevel_[(int)Upgrade::MoveSpeed] * cfg::upgrade::kMoveSpeedStep;
+    return cfg::upgrade::kBaseMultiplier + (float)UpgradeLevel(Upgrade::MoveSpeed, player) * cfg::upgrade::kMoveSpeedStep;
 }
-int Game::CarryMax() const
+int Game::CarryMax(int player) const
 {
-    return cfg::kCarryMax + upgradeLevel_[(int)Upgrade::CarryCapacity] * cfg::upgrade::kCarryStep;
+    return cfg::kCarryMax + UpgradeLevel(Upgrade::CarryCapacity, player) * cfg::upgrade::kCarryStep;
 }
-float Game::YieldChance() const
+float Game::YieldChance(int player) const
 {
-    return (float)upgradeLevel_[(int)Upgrade::HarvestYield] * cfg::upgrade::kYieldChanceStep;
+    return (float)UpgradeLevel(Upgrade::HarvestYield, player) * cfg::upgrade::kYieldChanceStep;
 }
-float Game::SmashChance() const
+float Game::SmashChance(int player) const
 {
-    return (float)upgradeLevel_[(int)Upgrade::SmashChance] * cfg::upgrade::kSmashChanceStep;
+    return (float)UpgradeLevel(Upgrade::SmashChance, player) * cfg::upgrade::kSmashChanceStep;
 }
 float Game::CraftSeconds() const
 {
@@ -1034,7 +1175,7 @@ void Game::TakeDynamite(Player& p)
 {
     if (!CanCarry(p, Item::Dynamite)) { Emit(GameEvent::Deny); return; }
     const int have = (p.held.item == Item::Dynamite) ? p.held.count : 0;
-    const int moved = std::min(CarryMax() - have, dynamiteStock_);
+    const int moved = std::min(CarryMax(PlayerIndex(p)) - have, dynamiteStock_);
     if (moved <= 0) { Emit(GameEvent::Deny); return; }               // まだ出来ていない
     dynamiteStock_ -= moved;
     p.held.item = Item::Dynamite;
@@ -1050,7 +1191,10 @@ void Game::Explode(IVec2 c)
     for (int dx = -radius; dx <= radius; ++dx) {
         if (std::abs(dx) + std::abs(dz) > radius) continue;
         const IVec2 cell = { c.x + dx, c.z + dz };
-        if (InBounds(cell) && map_[cell.z][cell.x] == Tile::HardRock) map_[cell.z][cell.x] = Tile::Grass;
+        if (InBounds(cell) && map_[cell.z][cell.x] == Tile::HardRock) {
+            SpawnTileBreakFx(cell, Tile::HardRock);                  // 爆破で壊れた岩の破片
+            map_[cell.z][cell.x] = Tile::Grass;
+        }
     }
     explosions_.push_back({ c, 0.0f, radius });
     Emit(GameEvent::Explosion);
@@ -1061,7 +1205,7 @@ void Game::AutoPickup(Player& p)
 {
     if (p.held.item == Item::None || p.noPickupTimer > 0.0f) return;
     const float r2 = cfg::kAutoPickupRadius * cfg::kAutoPickupRadius;
-    for (size_t i = 0; i < groundItems_.size() && p.held.count < CarryMax(); ) {
+    for (size_t i = 0; i < groundItems_.size() && p.held.count < CarryMax(PlayerIndex(p)); ) {
         const GroundItem& g = groundItems_[i];
         const float dx = (float)g.cell.x - p.px, dz = (float)g.cell.z - p.pz;
         if (g.stack.item == p.held.item && dx * dx + dz * dz <= r2) {
@@ -1112,12 +1256,12 @@ void Game::RunCollector(const CarBox& car, float dt)
         }
         ++i;
     }
-    for (size_t b = 0; b < boltItems_.size(); ) {                    // ボルト
-        const float dx = (float)boltItems_[b].x - car.x, dz = (float)boltItems_[b].z - car.z;
-        if (dx * dx + dz * dz <= r2) {
+    for (size_t b = 0; b < boltItems_.size(); ) {                    // 列車用ボルトだけ (プレイヤー用は拾った人のものなので回収しない)
+        const float dx = (float)boltItems_[b].cell.x - car.x, dz = (float)boltItems_[b].cell.z - car.z;
+        if (!boltItems_[b].forPlayer && dx * dx + dz * dz <= r2) {
             boltItems_[b] = boltItems_.back();
             boltItems_.pop_back();
-            ++bolts_;
+            ++trainBolts_;
             ++boltsCollected_;
             any = true;
         } else {
@@ -1156,6 +1300,7 @@ void Game::RunMiner(const CarBox& car, float dt)
 
     Tile& t = map_[best.z][best.x];
     if (t == Tile::Tree) ++cargoWood_; else ++cargoIron_;
+    SpawnTileBreakFx(best, t);
     t = Tile::Grass;
     Emit(GameEvent::Harvest);
 }
@@ -1204,6 +1349,7 @@ void Game::Update(float dt, const Input in[MaxPlayers])
     time_ += dt;
     slowTimer_ = std::max(0.0f, slowTimer_ - dt);                    // ブレーキ結晶の効果が切れていく
     for (Explosion& e : explosions_) e.age += dt;                    // 爆発の演出
+    UpdateParticles(dt);                                             // 破片・水しぶき
     explosions_.erase(std::remove_if(explosions_.begin(), explosions_.end(),
                       [](const Explosion& e) { return e.age >= cfg::kExplosionSeconds; }), explosions_.end());
 
@@ -1211,7 +1357,14 @@ void Game::Update(float dt, const Input in[MaxPlayers])
     for (int i = 0; i < MaxPlayers; ++i) {
         Player& p = players_[i];
         if (!p.active) continue;
-        const Input& pin = in[i];
+        // CPU は自分で考えて入力を作る。人は渡された入力を使う
+        Input cpuInput;
+        if (p.cpu) {
+            p.cpuTimer = std::max(0.0f, p.cpuTimer - dt);
+            cpuInput = ThinkCpu(i);
+        }
+        const Input& pin = p.cpu ? cpuInput : in[i];
+        if (pin.faceX != 0 || pin.faceZ != 0) p.face = { pin.faceX, pin.faceZ };   // 向きだけを変える (CPU)
 
         // 移動 (アナログ入力は倒した大きさに応じて速度が変わる)
         float mvx = pin.moveX, mvz = pin.moveZ;
@@ -1223,7 +1376,7 @@ void Game::Update(float dt, const Input in[MaxPlayers])
             if (fabsf(mvx) >= fabsf(mvz)) p.face = { mvx > 0 ? 1 : -1, 0 };
             else                          p.face = { 0, mvz > 0 ? 1 : -1 };
             // X と Z を別々に動かす (壁にぶつかっても滑れるように)
-            const float speed = cfg::kPlayerSpeed * MoveSpeedMultiplier();   // 強化で速くなる
+            const float speed = cfg::kPlayerSpeed * MoveSpeedMultiplier(i);  // 強化で速くなる (プレイヤーごと)
             TryMove(p, mvx * speed * scale * dt, 0);
             TryMove(p, 0, mvz * speed * scale * dt);
         }
@@ -1311,6 +1464,7 @@ void Game::Render(Renderer& r, const Meshes& m) const
     DrawTrain(p);
     DrawPlayers(p);
     DrawExplosions(p);
+    DrawParticles(p);
 }
 
 // 地面・水・橋・木・岩・岩の塊・柵
@@ -1427,11 +1581,11 @@ void Game::DrawStations(GamePainter& p) const
     }
 }
 
-// ボルト: くるくる回りながら上下に浮かぶ金色のボルト
+// ボルト: くるくる回りながら上下に浮かぶ。列車用は金色、プレイヤー用は緑色の頭
 void Game::DrawBolts(GamePainter& p) const
 {
     for (size_t i = 0; i < boltItems_.size(); ++i) {
-        const float bx = (float)boltItems_[i].x, bz = (float)boltItems_[i].z;
+        const float bx = (float)boltItems_[i].cell.x, bz = (float)boltItems_[i].cell.z;
         const float phase = (float)i * anim::kBoltPhaseStep;                          // ボルトごとに動きをずらす
         const float yaw = animTime_ * anim::kBoltSpinSpeed + phase;
         const float baseY = vis::kBoltBaseY + sinf(animTime_ * anim::kBoltBobSpeed + phase) * anim::kBoltBobAmp;
@@ -1439,7 +1593,8 @@ void Game::DrawBolts(GamePainter& p) const
         p.Sphere(Xf(vis::kBoltShadowSize, vis::kBoltShadowHeight, vis::kBoltShadowSize,
                     0, vis::kBoltShadowY, 0, 0, bx, 0, bz), vis::kBoltShadowColor);   // 地面の影
         p.Hex(Xf(vis::kBoltHeadSize, vis::kBoltHeadHeight, vis::kBoltHeadSize,
-                 0, baseY + vis::kBoltHeadY, 0, yaw, bx, 0, bz), vis::kBoltHeadColor);   // 六角の頭
+                 0, baseY + vis::kBoltHeadY, 0, yaw, bx, 0, bz),
+              boltItems_[i].forPlayer ? vis::kPlayerBoltHeadColor : vis::kBoltHeadColor);   // 六角の頭
         p.Cube(Xf(vis::kBoltShaftWidth, vis::kBoltShaftHeight, vis::kBoltShaftWidth,
                   0, baseY + vis::kBoltShaftY, 0, yaw, bx, 0, bz), vis::kBoltShaftColor); // ねじ部
     }
@@ -1601,11 +1756,15 @@ void Game::DrawPlayers(GamePainter& p) const
                          && pl.held.count >= cfg::kWoodPerBridge)                mark = &vis::kHighlightBridgeColor;
                 else if (FindGroundItem(c) >= 0 && CanCarry(pl, groundItems_[FindGroundItem(c)].stack.item))
                                                                                  mark = &vis::kHighlightHarvestColor;   // 落ちている物
-                else if (t == Tile::Tree && CanCarry(pl, Item::Wood))            mark = &vis::kHighlightHarvestColor;
-                else if (t == Tile::Rock && CanCarry(pl, Item::Iron))            mark = &vis::kHighlightHarvestColor;
                 if (mark)
                     p.Cube(Xf(vis::kHighlightSize, vis::kHighlightThickness, vis::kHighlightSize,
                               0, layerY, 0, 0, (float)c.x, 0, (float)c.z), *mark);
+                else {                                               // 採取できる 木・岩 (向いているマス以外も、当たり判定の範囲なら光る)
+                    IVec2 hv;
+                    if (FindHarvestTarget(pl, hv) && CanCarry(pl, map_[hv.z][hv.x] == Tile::Tree ? Item::Wood : Item::Iron))
+                        p.Cube(Xf(vis::kHighlightSize, vis::kHighlightThickness, vis::kHighlightSize,
+                                  0, layerY, 0, 0, (float)hv.x, 0, (float)hv.z), vis::kHighlightHarvestColor);
+                }
             }
         }
 
@@ -1619,6 +1778,9 @@ void Game::DrawPlayers(GamePainter& p) const
                   0, vis::kPlayerNoseY, vis::kPlayerNoseZ, yaw, pl.px, 0, pl.pz), vis::kNoseColor);
         p.Cube(Xf(vis::kMarkerWidth, vis::kMarkerThickness, vis::kMarkerWidth,
                   0, vis::kMarkerY, 0, 0, pl.px, 0, pl.pz), color);
+        if (pl.cpu)                                                                   // CPU は頭の上に灰色の印
+            p.Cube(Xf(vis::kCpuMarkSize, vis::kCpuMarkSize, vis::kCpuMarkSize,
+                      0, vis::kCpuMarkY, 0, animTime_, pl.px, 0, pl.pz), vis::kCpuMarkColor);
 
         // ---- 持っている物: 頭の上に積んで表示 (線路は平たい板) ----
         for (int k = 0; k < pl.held.count; ++k) {
@@ -1680,5 +1842,410 @@ void Game::DrawExplosions(GamePainter& p) const
         const float dim = cfg::upgrade::kBaseMultiplier - t * cfg::kHalf;           // 終わりに近づくほど暗く
         const cfg::Rgb c = { vis::kExplosionColor.r * dim, vis::kExplosionColor.g * dim, vis::kExplosionColor.b * dim };
         p.Sphere(Xf(size, size, size, 0, vis::kExplosionY, 0, 0, (float)e.cell.x, 0, (float)e.cell.z), c);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CPU プレイヤー: 役割ごとの単純な動き。どれも
+//   「目的の場所まで歩く (幅優先探索) → 目的の物の方を向く → ボタンを押す」を、一定の間隔 (kCpuActionInterval) で繰り返す
+// ---------------------------------------------------------------------------
+bool Game::WalkableCell(IVec2 c) const
+{
+    return InBounds(c) && !Blocked((float)c.x, (float)c.z);
+}
+
+// 歩ける上下左右のマスをたどって、isGoal を満たす一番近いマスを探す。
+// 見つかれば true。next には そこへ向かう最初の一歩のマス (すでに目的のマスにいる時は from 自身) を入れる
+bool Game::SearchWalk(IVec2 from, const std::function<bool(IVec2)>& isGoal, IVec2& next) const
+{
+    if (!InBounds(from)) return false;
+    if (isGoal(from)) { next = from; return true; }
+
+    CarBox cars[cfg::kMaxCars];                                      // 列車の車両が いるマスは通らない (正面から近づいて押されないように)
+    const int carCount = GetCars(cars);
+
+    constexpr int kUnvisited = -1;
+    int parent[H][W];
+    for (int z = 0; z < H; ++z) for (int x = 0; x < W; ++x) parent[z][x] = kUnvisited;
+    const int start = from.z * W + from.x;
+    parent[from.z][from.x] = start;
+
+    std::queue<int> open;
+    open.push(start);
+    while (!open.empty()) {
+        const int cur = open.front();
+        open.pop();
+        const IVec2 c = { cur % W, cur / W };
+        for (const IVec2& d : kNeighbors) {
+            const IVec2 n = { c.x + d.x, c.z + d.z };
+            if (!WalkableCell(n) || parent[n.z][n.x] != kUnvisited) continue;
+            if (FirstCarOverlap(cars, carCount, (float)n.x, (float)n.z, cfg::kCpuAvoidRadius)) continue;
+            parent[n.z][n.x] = cur;
+            if (isGoal(n)) {                                         // 見つかった → 来た道をたどって最初の一歩を求める
+                int step = n.z * W + n.x;
+                while (parent[step / W][step % W] != start) step = parent[step / W][step % W];
+                next = { step % W, step / W };
+                return true;
+            }
+            open.push(n.z * W + n.x);
+        }
+    }
+    return false;                                                    // 行ける場所が無い
+}
+
+bool Game::CpuGoAndFace(const Player& p, const std::function<bool(IVec2, IVec2&)>& isStand, Input& in) const
+{
+    const IVec2 cur = CellOf(p.px, p.pz);
+    IVec2 step;
+    auto isGoal = [&](IVec2 c) { IVec2 t; return isStand(c, t); };
+    if (!SearchWalk(cur, isGoal, step)) return false;                // 立ち位置まで行けない
+
+    const float dx = (float)step.x - p.px, dz = (float)step.z - p.pz;
+    const float dist = sqrtf(dx * dx + dz * dz);
+    const bool atStand = (step.x == cur.x && step.z == cur.z);
+    if (!atStand || dist > cfg::kCpuArriveDist) {                    // まだ着いていない: 次のマスの中心へ歩く
+        if (dist > 0.0f) { in.moveX = dx / dist; in.moveZ = dz / dist; }
+        return false;
+    }
+
+    IVec2 target;
+    if (!isStand(cur, target)) return false;
+    int fx = (target.x > cur.x) - (target.x < cur.x);                // 相手のマスの方を向く (動かずに向きだけ変える)
+    int fz = (target.z > cur.z) - (target.z < cur.z);
+    if (fx != 0) fz = 0;
+    in.faceX = fx; in.faceZ = fz;
+    return p.face.x == fx && p.face.z == fz && p.cpuTimer <= 0.0f;   // 向き終わっていて、動作してよい状態か
+}
+
+int Game::FindWagonIndex(Wagon type) const
+{
+    for (int i = 1; i < (int)train_.size(); ++i) if (train_[i] == type) return i;
+    return -1;
+}
+
+IVec2 Game::WagonCell(int index) const
+{
+    CarBox cars[cfg::kMaxCars];
+    const int count = GetCars(cars);
+    if (index < 0 || index >= count) return { 0, 0 };
+    return CellOf(cars[index].x, cars[index].z);
+}
+
+// 線路の先端から、ゴールへ向かって次に置きたいマス。
+//   先端の上下左右のうち、ゴールの入口までの距離 (マス) が一番短いマス。ただし 置けないマス (木・岩・水・壊れない岩) は
+//   片付ける手間の分だけ距離を足して、回り込める時は回り込む
+bool Game::ForwardCell(IVec2& out) const
+{
+    if (path_.empty()) return false;
+    const IVec2 end = path_.back();
+    const IVec2 goal = { W - 1, cfg::kRailRow };
+    bool found = false;
+    int bestScore = std::numeric_limits<int>::max();
+    for (const IVec2& d : kNeighbors) {
+        const IVec2 n = { end.x + d.x, end.z + d.z };
+        if (!InBounds(n) || onPath_[n.z][n.x]) continue;
+        const Tile t = map_[n.z][n.x];
+        if (t == Tile::Building || t == Tile::Fence) continue;
+        int score = std::abs(goal.x - n.x) + std::abs(goal.z - n.z);
+        if (t == Tile::Tree || t == Tile::Rock || t == Tile::Water) score += cfg::kCpuClearCost;     // 片付ける・橋を架ける手間
+        else if (t == Tile::HardRock)                               score += cfg::kCpuBlastCost;     // 爆破する手間
+        if (score < bestScore) { bestScore = score; out = n; found = true; }
+    }
+    return found;
+}
+
+// 爆破する壊れない岩: 線路の先に見えているものを優先し、無ければ 線路の先端に一番近いもの
+bool Game::FindBlastTarget(IVec2& out) const
+{
+    if (path_.empty()) return false;
+    IVec2 ahead;
+    if (ForwardCell(ahead) && map_[ahead.z][ahead.x] == Tile::HardRock) { out = ahead; return true; }
+
+    const IVec2 end = path_.back();
+    bool found = false;
+    int best = std::numeric_limits<int>::max();
+    for (int z = 0; z < H; ++z)
+    for (int x = 0; x < W; ++x) {
+        if (map_[z][x] != Tile::HardRock) continue;
+        const int d = std::abs(x - end.x) + std::abs(z - end.z);
+        if ((float)d > cfg::kCpuBlastRange || d >= best) continue;
+        best = d; out = { x, z }; found = true;
+    }
+    return found;
+}
+
+Input Game::ThinkCpu(int idx)
+{
+    Input in;
+    Player& p = players_[idx];
+    switch (p.role) {
+    case CpuRole::Miner:   ThinkMiner(p, in);   break;
+    case CpuRole::Layer:   ThinkLayer(p, in);   break;
+    case CpuRole::Blaster: ThinkBlaster(p, in); break;
+    default: break;
+    }
+    return in;
+}
+
+// 貨物車両の隣まで歩いて、預ける
+void Game::CpuDeposit(Player& p, Input& in)
+{
+    const int w = FindWagonIndex(Wagon::Cargo);
+    if (w < 0) return;
+    const IVec2 wc = WagonCell(w);
+    auto isStand = [&](IVec2 c, IVec2& t) {
+        if (!WalkableCell(c) || onPath_[c.z][c.x] || std::abs(c.x - wc.x) + std::abs(c.z - wc.z) != 1) return false;
+        t = wc;
+        return true;
+    };
+    if (CpuGoAndFace(p, isStand, in) && FacedWagon(p) == w) { in.harvest = true; p.cpuTimer = cfg::kCpuActionInterval; }
+}
+
+// 指定の車両 (レール作成 / ダイナマイト作成) の隣まで歩いて、取り出す
+void Game::CpuTakeFromWagon(Player& p, Input& in, Wagon type)
+{
+    const int w = FindWagonIndex(type);
+    if (w < 0) return;
+    const IVec2 wc = WagonCell(w);
+    auto isStand = [&](IVec2 c, IVec2& t) {
+        if (!WalkableCell(c) || onPath_[c.z][c.x] || std::abs(c.x - wc.x) + std::abs(c.z - wc.z) != 1) return false;
+        t = wc;
+        return true;
+    };
+    if (CpuGoAndFace(p, isStand, in) && FacedWagon(p) == w) { in.harvest = true; p.cpuTimer = cfg::kCpuActionInterval; }
+}
+
+// target の隣まで歩いて、設置ボタンを押す
+void Game::CpuPlaceAt(Player& p, Input& in, IVec2 target)
+{
+    auto isStand = [&](IVec2 c, IVec2& t) {
+        if (!WalkableCell(c) || std::abs(c.x - target.x) + std::abs(c.z - target.z) != 1) return false;
+        t = target;
+        return true;
+    };
+    if (CpuGoAndFace(p, isStand, in)) { in.place = true; p.cpuTimer = cfg::kCpuActionInterval; }
+}
+
+// want (木 / 鉄) の 木・岩 の隣まで歩いて、採取する。forced があれば その1マスだけを対象にする
+void Game::CpuMine(Player& p, Input& in, Item want, const IVec2* forced)
+{
+    const Tile wantTile = (want == Item::Wood) ? Tile::Tree : Tile::Rock;
+    auto isStand = [&](IVec2 c, IVec2& t) {
+        if (!WalkableCell(c)) return false;
+        for (const IVec2& d : kNeighbors) {
+            const IVec2 n = { c.x + d.x, c.z + d.z };
+            if (!InBounds(n) || map_[n.z][n.x] != wantTile) continue;
+            if (forced && (n.x != forced->x || n.z != forced->z)) continue;
+            t = n;
+            return true;
+        }
+        return false;
+    };
+    if (CpuGoAndFace(p, isStand, in)) { in.harvest = true; p.cpuTimer = cfg::kCpuActionInterval; }
+}
+
+// 採掘: 木と岩を採取して、貨物車両に預ける。貨物の少ない方を掘る。線路の先をふさぐ木・岩があれば それを最優先で掘る
+void Game::ThinkMiner(Player& p, Input& in)
+{
+    const Item holding = p.held.item;
+    const int cap = CarryMax(PlayerIndex(p));
+    if (holding == Item::Track || holding == Item::Dynamite) {       // 役目に使わない物は置く
+        if (p.cpuTimer <= 0.0f) { in.drop = true; p.cpuTimer = cfg::kCpuActionInterval; }
+        return;
+    }
+    auto exists = [&](Tile t) {
+        for (int z = 0; z < H; ++z) for (int x = 0; x < W; ++x) if (map_[z][x] == t) return true;
+        return false;
+    };
+    auto tileOf = [](Item it) { return it == Item::Wood ? Tile::Tree : Tile::Rock; };
+
+    // 預けに行く: 手がいっぱい / もう掘れる物が無い
+    if (holding != Item::None && (p.held.count >= cap || !exists(tileOf(holding)))) { CpuDeposit(p, in); return; }
+
+    // 何を掘るか: 持っている物 > 線路の先をふさぐ物 > 貨物が少ない方
+    Item want = holding;
+    IVec2 ahead;
+    bool useAhead = false;
+    if (ForwardCell(ahead)) {
+        const Tile t = map_[ahead.z][ahead.x];
+        const Item need = (t == Tile::Tree) ? Item::Wood : (t == Tile::Rock) ? Item::Iron : Item::None;
+        if (need != Item::None && (want == Item::None || want == need)) { want = need; useAhead = true; }
+    }
+    if (want == Item::None) {
+        want = (cargoWood_ <= cargoIron_) ? Item::Wood : Item::Iron;
+        if (!exists(tileOf(want))) want = (want == Item::Wood) ? Item::Iron : Item::Wood;
+        if (!exists(tileOf(want))) return;                           // 掘れる物が何も無い
+    }
+    CpuMine(p, in, want, useAhead ? &ahead : nullptr);
+}
+
+// レール敷設: レール作成車両から線路を取り出して、線路の先端の次のマスに置く。
+//   次のマスが水なら、木を拾ってきて橋を架ける。木・岩・壊れない岩でふさがっている時は、ほかの役割 (採掘・爆破) が片付けるのを待つ
+void Game::ThinkLayer(Player& p, Input& in)
+{
+    const Item holding = p.held.item;
+    IVec2 target;
+    if (!ForwardCell(target)) return;
+    const Tile t = map_[target.z][target.x];
+
+    if (t == Tile::Water) {                                          // 橋を架ける: 木が必要
+        if (holding == Item::Wood && p.held.count >= cfg::kWoodPerBridge) { CpuPlaceAt(p, in, target); return; }
+        if (holding != Item::None && holding != Item::Wood) {        // 木以外を持っていたら置く
+            if (p.cpuTimer <= 0.0f) { in.drop = true; p.cpuTimer = cfg::kCpuActionInterval; }
+            return;
+        }
+        bool treeExists = false;
+        for (int z = 0; z < H && !treeExists; ++z) for (int x = 0; x < W; ++x) if (map_[z][x] == Tile::Tree) { treeExists = true; break; }
+        if (treeExists) CpuMine(p, in, Item::Wood, nullptr);
+        return;
+    }
+    if (!CanPlace(target)) return;                                   // 木・岩・壊れない岩: 待つ
+
+    if (holding == Item::Track && p.held.count > 0) { CpuPlaceAt(p, in, target); return; }
+    if (holding != Item::None) {                                     // 線路以外を持っていたら置く
+        if (p.cpuTimer <= 0.0f) { in.drop = true; p.cpuTimer = cfg::kCpuActionInterval; }
+        return;
+    }
+    if (crafterTracks_ > 0) CpuTakeFromWagon(p, in, Wagon::Crafter); // 線路が出来ていれば取り出しに行く
+}
+
+// 爆破: ダイナマイトを取り出して、壊れない岩を爆破する (ダイナマイト作成車両が必要)
+void Game::ThinkBlaster(Player& p, Input& in)
+{
+    if (!HasWagon(Wagon::Dynamite)) return;
+    const Item holding = p.held.item;
+    if (holding != Item::None && holding != Item::Dynamite) {
+        if (p.cpuTimer <= 0.0f) { in.drop = true; p.cpuTimer = cfg::kCpuActionInterval; }
+        return;
+    }
+    if (holding == Item::Dynamite && p.held.count > 0) {
+        IVec2 target;
+        if (FindBlastTarget(target)) CpuPlaceAt(p, in, target);
+        return;
+    }
+    if (dynamiteStock_ > 0) CpuTakeFromWagon(p, in, Wagon::Dynamite);
+}
+
+// ---------------------------------------------------------------------------
+// エフェクト: 木・岩を壊した時の破片、橋を架けた時の水しぶき (見た目だけ。ゲームの進行には関係しない)
+// ---------------------------------------------------------------------------
+float Game::FxRand()
+{
+    fxSeed_ = fxSeed_ * 1664525u + 1013904223u;                      // 演出専用の簡単な乱数 (ゲームの乱数の並びを変えない)
+    return (float)(fxSeed_ >> 8) * (1.0f / 16777216.0f);
+}
+
+void Game::AddParticle(const Particle& q)
+{
+    if ((int)particles_.size() < cfg::fx::kMaxParticles) particles_.push_back(q);
+}
+
+// (cx, cz) から count 個のかけらを飛ばす。色は a と b を交互に使う
+void Game::SpawnChips(float cx, float cz, float y0, int count, const cfg::Rgb& a, const cfg::Rgb& b, float sizeScale, float speedScale)
+{
+    const float twoPi = 6.2831853f;
+    for (int i = 0; i < count; ++i) {
+        Particle q;
+        q.x = cx + (FxRand() - cfg::kHalf) * cfg::fx::kSpawnSpread;
+        q.z = cz + (FxRand() - cfg::kHalf) * cfg::fx::kSpawnSpread;
+        q.y = y0 + FxRand() * cfg::fx::kSpawnSpread;
+        const float angle = FxRand() * twoPi;
+        const float speed = cfg::fx::kChipSpeed * (0.4f + 0.6f * FxRand()) * speedScale;
+        q.vx = cosf(angle) * speed;
+        q.vz = sinf(angle) * speed;
+        q.vy = cfg::fx::kChipUp * (0.6f + 0.8f * FxRand()) * speedScale;
+        q.life = cfg::fx::kChipLife + (FxRand() - cfg::kHalf) * cfg::fx::kLifeJitter;
+        q.size = (cfg::fx::kChipSize + FxRand() * cfg::fx::kSizeJitter) * sizeScale;
+        q.spin = FxRand() * twoPi;
+        q.color = (i % 2 == 0) ? a : b;
+        AddParticle(q);
+    }
+}
+
+// 木 (幹のかけら + 葉) / 岩 / 壊れない岩 が壊れた時の破片
+void Game::SpawnTileBreakFx(IVec2 c, Tile t)
+{
+    const float x = (float)c.x, z = (float)c.z;
+    switch (t) {
+    case Tile::Tree:
+        SpawnChips(x, z, cfg::fx::kTreeChipY, cfg::fx::kTreeChips, vis::kTrunkColor, vis::kTrunkColor, 1.0f, 1.0f);
+        SpawnChips(x, z, cfg::fx::kLeafChipY, cfg::fx::kLeafChips, vis::kLeavesLowColor, vis::kLeavesHighColor, 1.0f, 0.9f);
+        break;
+    case Tile::Rock:
+        SpawnChips(x, z, cfg::fx::kRockChipY, cfg::fx::kRockChips, vis::kRockColor, vis::kIronColor, 1.0f, 1.0f);
+        break;
+    case Tile::HardRock:
+        SpawnChips(x, z, cfg::fx::kRockChipY, cfg::fx::kBoulderChips, vis::kBoulderColor, vis::kBoulderBumpColor,
+                   cfg::fx::kBoulderSize, cfg::fx::kBoulderSpeed);
+        break;
+    default: break;
+    }
+}
+
+// 橋を架けた時: 水しぶきが上がり、橋の板が飛び、水面に波紋が広がる
+void Game::SpawnBridgeFx(IVec2 c)
+{
+    const float x = (float)c.x, z = (float)c.z;
+    const float twoPi = 6.2831853f;
+
+    Particle ring;                                                   // 波紋
+    ring.x = x; ring.y = cfg::fx::kRingY; ring.z = z;
+    ring.life = cfg::fx::kRingLife;
+    ring.ring = true;
+    ring.color = cfg::fx::kRingColor;
+    AddParticle(ring);
+
+    for (int i = 0; i < cfg::fx::kSplashDrops; ++i) {                // 水しぶき: 真上に近い向きに跳ね上がる
+        Particle q;
+        q.x = x + (FxRand() - cfg::kHalf) * cfg::fx::kSpawnSpread;
+        q.z = z + (FxRand() - cfg::kHalf) * cfg::fx::kSpawnSpread;
+        q.y = cfg::fx::kRingY;
+        const float angle = FxRand() * twoPi;
+        const float side = cfg::fx::kSplashSide * FxRand();
+        q.vx = cosf(angle) * side;
+        q.vz = sinf(angle) * side;
+        q.vy = cfg::fx::kSplashUp * (0.55f + 0.45f * FxRand());
+        q.life = cfg::fx::kSplashLife * (0.7f + 0.3f * FxRand());
+        q.size = cfg::fx::kDropSize * (0.7f + 0.6f * FxRand());
+        q.color = cfg::fx::kWaterDropColor;
+        AddParticle(q);
+    }
+    SpawnChips(x, z, 0.3f, cfg::fx::kPlankChips, vis::kBridgeDeckColor, vis::kBridgeSlatColor, 1.0f, 0.8f);   // 板のかけら
+}
+
+void Game::UpdateParticles(float dt)
+{
+    for (Particle& q : particles_) {
+        q.age += dt;
+        if (q.ring) continue;                                        // 波紋は動かない (大きくなるだけ)
+        q.vy -= cfg::fx::kGravity * dt;
+        q.x += q.vx * dt;
+        q.y += q.vy * dt;
+        q.z += q.vz * dt;
+        q.spin += cfg::fx::kSpinSpeed * dt;
+        if (q.y < cfg::fx::kGroundY && q.vy < 0.0f) {                // 地面で跳ねる
+            q.y = cfg::fx::kGroundY;
+            q.vy = -q.vy * cfg::fx::kBounce;
+            q.vx *= cfg::fx::kFriction;
+            q.vz *= cfg::fx::kFriction;
+        }
+    }
+    particles_.erase(std::remove_if(particles_.begin(), particles_.end(),
+                     [](const Particle& q) { return q.age >= q.life; }), particles_.end());
+}
+
+// 破片は小さくなりながら消える。波紋は広がりながら薄くなる (平たい円盤が細くなる)
+void Game::DrawParticles(GamePainter& p) const
+{
+    for (const Particle& q : particles_) {
+        const float t = std::min(q.age / q.life, 1.0f);              // 0..1
+        if (q.ring) {
+            const float size = cfg::fx::kRingStart + (cfg::fx::kRingEnd - cfg::fx::kRingStart) * t;
+            const float height = cfg::fx::kRingHeight * (cfg::upgrade::kBaseMultiplier - t);
+            p.Hex(Xf(size, height, size, 0, 0, 0, 0, q.x, q.y, q.z), q.color);
+        } else {
+            const float s = q.size * (cfg::upgrade::kBaseMultiplier - t * t);
+            p.Cube(Xf(s, s, s, 0, 0, 0, q.spin, q.x, q.y, q.z), q.color);
+        }
     }
 }

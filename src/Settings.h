@@ -14,6 +14,7 @@ struct Settings {
     bool showFps    = cfg::settings::kDefaultShowFps;      // 画面右上にFPSを表示
     Language language = (Language)cfg::settings::kDefaultLanguage;   // 表示言語 (English / 日本語)
     int  difficulty = cfg::settings::kDefaultDifficulty;             // 難易度 (0 = イージー, 1 = ノーマル, 2 = ハード, 3 = カスタム)
+    int  cpuRoles[cfg::kMaxCpuPlayers] = {};                         // CPU の役割 (0 = なし, 1 = 採掘, 2 = レール敷設, 3 = 爆破)
     cfg::DifficultyParams custom = cfg::kDefaultCustom;              // カスタム難易度の数値
     int  customUpgrades[kUpgradeCount] = {};                         // カスタム難易度の「初期強化」 (強化ごとの開始時のレベル)
     int  masterVolume = cfg::settings::kDefaultMasterVolume;

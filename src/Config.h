@@ -147,17 +147,18 @@ struct DifficultyParams {
     int   boltCount;         // マップに置くボルトの数
     float obstacleScale;     // 障害物 (池・壊れない岩の塊) の多さの倍率
 };
-constexpr int kPresetDifficultyCount = 3;                    // イージー / ノーマル / ハード
+constexpr int kPresetDifficultyCount = 4;                    // イージー / ノーマル / ハード / ヘル
 constexpr int kDifficultyCustom = kPresetDifficultyCount;    // カスタム: 数値と初期強化をゲーム内で自分で決める
 constexpr int kDifficultyCount  = kPresetDifficultyCount + 1;
-constexpr int kNormalDifficulty = 1;                         // 「ノーマル」: ほかの定数 (kTrainMaxSpeed など) はこの難易度を基準にしている
+constexpr int kBaselineDifficulty = 2;                       // 「ハード」: ほかの定数 (kTrainMaxSpeed など) はこの難易度を基準にしている
 inline constexpr DifficultyParams kDifficulty[kPresetDifficultyCount] = {
     //  初速   加速度  増加量  ボルト 障害物
-    { 0.20f, 0.004f, 0.03f, 24, 0.5f },    // イージー
-    { 0.30f, 0.006f, 0.05f, 16, 1.0f },    // ノーマル
-    { 0.45f, 0.010f, 0.08f, 10, 1.6f },    // ハード
+    { 0.05f, 0.003f, 0.05f, 30, 0.3f },    // イージー: 一人でもクリアできる
+    { 0.20f, 0.004f, 0.03f, 24, 0.5f },    // ノーマル
+    { 0.30f, 0.006f, 0.05f, 16, 1.0f },    // ハード
+    { 0.45f, 0.010f, 0.08f, 10, 1.6f },    // ヘル
 };
-inline constexpr DifficultyParams kDefaultCustom = { 0.30f, 0.006f, 0.05f, 16, 1.0f };   // カスタムの初期値 (ノーマルと同じ)
+inline constexpr DifficultyParams kDefaultCustom = { 0.30f, 0.006f, 0.05f, 16, 1.0f };   // カスタムの初期値 (ハードと同じ)
 
 // カスタムで選べる範囲 (min .. max を step 刻み)
 struct FloatRange { float min, max, step; };
@@ -180,6 +181,37 @@ constexpr int kWaterMinX = 11, kWaterMaxX = 12;    // 線路が通る行 (z = 7)
 constexpr int kWaterMinZ = 5,  kWaterMaxZ = 9;
 }
 
+// ============================ エフェクト (見た目だけの演出) =====================
+// 木・岩を壊した時の破片 (木のかけら・葉・岩のかけら) と、橋を架けた時の水しぶき・板・波紋。ゲームの進行には関係しない。
+namespace fx {
+constexpr int   kMaxParticles = 800;          // 同時に出せる破片の数の上限 (超えたら出さない)
+constexpr float kGravity   = 14.0f;           // 破片が落ちる加速度 (マス/秒2)
+constexpr float kBounce    = 0.35f;           // 地面で跳ね返る時の速さの割合
+constexpr float kFriction  = 0.65f;           // 地面で跳ね返る時に 横の速さが残る割合
+constexpr float kGroundY   = 0.06f;           // 地面の高さ (破片の中心がこれより下に行かない)
+constexpr float kSpinSpeed = 9.0f;            // 破片の回転 (rad/秒)
+// 破片 (かけら)
+constexpr float kChipSpeed = 2.8f;            // 横に飛ぶ速さの目安 (マス/秒)
+constexpr float kChipUp    = 4.2f;            // 上に飛び出す速さの目安
+constexpr float kChipLife  = 0.85f, kLifeJitter = 0.35f;     // 消えるまでの時間 / ばらつき
+constexpr float kChipSize  = 0.16f, kSizeJitter = 0.10f;     // 大きさ / ばらつき
+constexpr float kSpawnSpread = 0.45f;         // 出る位置のばらつき (マス)
+constexpr int   kTreeChips = 8, kLeafChips = 8;              // 木: 幹のかけら / 葉
+constexpr float kTreeChipY = 0.5f, kLeafChipY = 1.1f;        // 出る高さ
+constexpr int   kRockChips = 12;                             // 岩のかけら
+constexpr float kRockChipY = 0.4f;
+constexpr int   kBoulderChips = 20;                          // 壊れない岩 (ダイナマイトで爆破)
+constexpr float kBoulderSize = 1.5f, kBoulderSpeed = 1.25f;  // かけらの大きさ / 勢いの倍率
+// 橋
+constexpr int   kPlankChips = 8;              // 橋の板のかけら
+constexpr int   kSplashDrops = 16;            // 水しぶき
+constexpr float kSplashUp = 5.2f, kSplashSide = 1.5f, kSplashLife = 0.8f, kDropSize = 0.10f;
+constexpr float kRingLife = 0.55f, kRingStart = 0.4f, kRingEnd = 2.1f;      // 波紋 (広がる円盤)
+constexpr float kRingHeight = 0.07f, kRingY = 0.14f;
+constexpr Rgb   kWaterDropColor = { 0.65f, 0.88f, 1.00f };
+constexpr Rgb   kRingColor      = { 0.75f, 0.93f, 1.00f };
+}
+
 // ============================ ゲームバランス =================================
 constexpr float kPlayerSpeed  = 5.0f;      // プレイヤーの移動速度 (マス/秒)
 constexpr float kPlayerRadius = 0.3f;      // 当たり判定の半径
@@ -188,6 +220,20 @@ constexpr float kWagonSpacing    = 1.1f;   // 車両どうしの間隔 (線路�
 constexpr int   kWoodPerTrack    = 1;      // 線路1本に必要な木
 constexpr int   kIronPerTrack    = 1;      // 線路1本に必要な鉄
 constexpr int   kInventoryShowMax = 8;     // 貨車の上に積んで表示する最大個数
+
+// 採取の当たり判定 (向いているマスの木・岩が優先。無ければ、向いている先のこの範囲にある木・岩を採取する)
+constexpr float kHarvestProbeDistance = 0.9f;  // プレイヤーの中心から 向いている先へ この距離の点を中心にする
+constexpr float kHarvestRadius        = 1.15f; // その点から この距離以内にある 木・岩 が採取の対象 (以前は向いている1マスだけ)
+
+// CPU プレイヤー (人が足りない時の助っ人。決まった単純な動きを繰り返す)
+constexpr float kCpuActionInterval = 0.45f;    // 1回動作してから 次に動作するまでの間隔 (秒)
+constexpr float kCpuArriveDist     = 0.20f;    // 目的のマスの中心から この距離以内なら 着いたとみなす
+constexpr float kCpuAvoidRadius    = 0.30f;    // CPU は 列車の車両にこの距離まで近づくマスを通らない (列車に押されないように)
+constexpr float kCpuBlastRange     = 24.0f;    // 爆破する壊れない岩は、線路の先端からこの距離以内 (マス) のものだけ
+constexpr int   kMaxCpuPlayers     = 3;        // 設定で決められる CPU の数
+constexpr int   kCpuRoleKinds      = 4;        // CPU の役割の種類 (なし / 採掘 / レール敷設 / 爆破。Game.h の CpuRole と同じ数)
+constexpr int   kCpuClearCost      = 3;        // CPU が線路の道筋を選ぶ時、木・岩・水を片付ける手間 (マス数に換算)
+constexpr int   kCpuBlastCost      = 8;        //                           壊れない岩を爆破する手間
 
 // 地面の物の自動回収 (持っている物と同じ種類が近くに落ちていれば、通りがかりに勝手に拾う)
 constexpr float kAutoPickupRadius   = 0.9f;   // この距離以内に入ると拾う (プレイヤーの中心 → 山の中心)
@@ -384,6 +430,9 @@ constexpr Rgb   kDynamiteColor = { 0.90f, 0.15f, 0.15f };
 // --- ブレーキ結晶 (拾うと列車が一時的に遅くなる) ---
 constexpr float kCrystalBaseY = 0.55f, kCrystalSize = 0.30f, kCrystalHeight = 0.50f;
 constexpr Rgb   kCrystalColor = { 0.35f, 0.90f, 1.00f };
+constexpr Rgb   kPlayerBoltHeadColor = { 0.45f, 1.00f, 0.55f };   // プレイヤー用ボルトの頭 (列車用は金色)
+constexpr Rgb   kCpuMarkColor = { 0.80f, 0.82f, 0.88f };            // CPU の頭の上の印
+constexpr float kCpuMarkSize = 0.18f, kCpuMarkY = 1.28f;
 // --- 爆発 (ダイナマイト) ---
 constexpr float kExplosionStartSize = 0.6f, kExplosionEndSize = 2.6f, kExplosionY = 0.5f;
 constexpr float kExplosionRadiusGrow = 0.8f;   // 爆発範囲が 1マス広がるごとに 最後の大きさに足す量
@@ -489,7 +538,7 @@ constexpr bool kDefaultFullscreen = false;
 constexpr bool kDefaultVsync      = true;
 constexpr bool kDefaultShowFps    = false;
 constexpr int  kDefaultLanguage   = 1;        // 0 = English, 1 = 日本語
-constexpr int  kDefaultDifficulty = 1;        // 0 = イージー, 1 = ノーマル, 2 = ハード, 3 = カスタム
+constexpr int  kDefaultDifficulty = 1;        // 0 = イージー, 1 = ノーマル, 2 = ハード, 3 = ヘル, 4 = カスタム
 constexpr int  kDefaultMasterVolume = 8;      // 0..audio::kVolumeSteps
 constexpr int  kDefaultMusicVolume  = 6;
 constexpr int  kDefaultSfxVolume    = 8;
@@ -582,7 +631,7 @@ constexpr float kPauseHintY = 600, kHintPx = 3;                     // 操作ヒ
 // 強化ショップ (3ページ: プレイヤー / 車両強化 / 車両追加。上のタブを左右で切り替える)
 constexpr float kShopTitleY = 28, kShopTitlePx = 8;
 constexpr float kShopBoltsY = 92, kShopBoltsPx = 5;
-constexpr float kShopTabY = 138, kShopTabPx = 4, kShopTabGap = 40;
+constexpr float kShopTabY = 138, kShopTabPx = 3, kShopTabGap = 30;
 constexpr float kShopTopY = 190, kShopRowStep = 32;
 constexpr float kShopTextPx = 3;
 constexpr float kShopPanelWidth = 900;                              // 項目を並べる幅 (画面中央に置く)
@@ -606,7 +655,7 @@ constexpr float kCustomValueOffset = 520;                           // 左端か
 constexpr float kCustomHintY = 640, kCustomCountY = 112;
 // 設定画面
 constexpr float kSettingsTitleY = 60, kSettingsTitlePx = 10;
-constexpr float kSettingsTopY = 150, kSettingsRowStep = 40, kSettingsTextPx = 4;
+constexpr float kSettingsTopY = 140, kSettingsRowStep = 32, kSettingsTextPx = 4;
 constexpr float kSettingsPanelWidth = 820;                          // 項目を並べる幅 (画面中央に置く)
 constexpr float kSettingsValueOffset = 520;                         // 左端から値の列までの距離
 constexpr float kVolumeCellW = 24, kVolumeCellH = 26, kVolumeCellGap = 6;   // 音量バーの1マス

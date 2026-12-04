@@ -102,7 +102,7 @@ void InputManager::Update(HWND hwnd, Game& game, const KeyBindings& kb, Input ou
     // ---------- キーボード1 ----------
     if (slot_[KB1] < 0) {
         if (act1 || place1) slot_[KB1] = game.AddPlayer();    // 参加した押下は操作に使わない
-    } else if (bs && game.PlayerCount() > 1) {                // 最後の1人は退出できない
+    } else if (bs && game.HumanCount() > 1) {                // 最後の1人は退出できない
         game.RemovePlayer(slot_[KB1]);
         slot_[KB1] = -1;
     } else {
@@ -124,7 +124,7 @@ void InputManager::Update(HWND hwnd, Game& game, const KeyBindings& kb, Input ou
     // ---------- キーボード2 ----------
     if (slot_[KB2] < 0) {
         if (act2 || place2) slot_[KB2] = game.AddPlayer();    // 参加した押下は操作に使わない
-    } else if (del && game.PlayerCount() > 1) {
+    } else if (del && game.HumanCount() > 1) {
         game.RemovePlayer(slot_[KB2]);
         slot_[KB2] = -1;
     } else {
@@ -158,7 +158,7 @@ void InputManager::Update(HWND hwnd, Game& game, const KeyBindings& kb, Input ou
             if (pressed & (XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_START)) slot_[s] = game.AddPlayer();
             continue;
         }
-        if ((pressed & XINPUT_GAMEPAD_BACK) && game.PlayerCount() > 1) {   // 退出 (最後の1人は不可)
+        if ((pressed & XINPUT_GAMEPAD_BACK) && game.HumanCount() > 1) {   // 退出 (最後の1人は不可)
             game.RemovePlayer(slot_[s]);
             slot_[s] = -1;
             continue;

@@ -11,7 +11,7 @@ X(CommonBack,         L"BACK",          L"戻る")
 X(CommonQuitToTitle,  L"QUIT TO TITLE", L"タイトルへ戻る")
 
 // ---- タイトル ----
-X(TitleSubtitle, L"DIRECTX11 INSTANCING", L"DirectX11 インスタンシング")
+X(TitleSubtitle, L"BLUE CHICKEN(FIN)", L"ブルーチキン(完)")
 X(TitleStart,    L"START",                L"ゲームスタート")
 X(TitleQuit,     L"QUIT",                 L"終了")
 X(TitleHint1,    L"KEYS AND PAD BUTTONS CAN BE CHANGED IN SETTINGS > KEY CONFIG",
@@ -19,11 +19,20 @@ X(TitleHint1,    L"KEYS AND PAD BUTTONS CAN BE CHANGED IN SETTINGS > KEY CONFIG"
 X(TitleHint2,    L"UP TO 4 PLAYERS    THE DEVICE YOU START WITH BECOMES 1P",
                  L"最大4人まで    スタートに使った入力が1Pになります")
 
+// ---- CPU プレイヤー ----
+X(RowCpu,      L"CPU %d",         L"CPU %d")                          // int CPU の番号 (1 から)
+X(CpuNone,     L"OFF",            L"なし")
+X(CpuMiner,    L"MINER",          L"採掘")
+X(CpuLayer,    L"RAIL LAYER",     L"レール敷設")
+X(CpuBlaster,  L"BLASTER",        L"爆破")
+X(HudCpuLabel, L"CPU%d",          L"CPU%d")                           // int プレイヤー番号 (1 から)
+
 // ---- 難易度 ----
 X(RowDifficulty, L"DIFFICULTY", L"難易度")
 X(DiffEasy,      L"EASY",       L"イージー")
 X(DiffNormal,    L"NORMAL",     L"ノーマル")
 X(DiffHard,      L"HARD",       L"ハード")
+X(DiffHell,      L"HELL",       L"ヘル")
 X(DiffCustom,    L"CUSTOM",     L"カスタム")
 X(RowCustom,     L"CUSTOM DIFFICULTY", L"カスタム難易度の設定")
 
@@ -117,12 +126,13 @@ X(ItemDynamite, L"DYNAMITE", L"ダイナマイト")
 X(HudLine1, L"STAGE:%d  CARGO  WOOD:%d/%d  IRON:%d/%d",
             L"ステージ:%d  貨物  木:%d/%d  鉄:%d/%d")
 // HudLine2: int 線路の数, 線路の容量, 敷いた線路の長さ, マップの幅, double 列車の速さ, int ボルト
-X(HudLine2, L"TRACKS READY:%d/%d  RAIL:%d/%d  TRAIN:%.2f  BOLT:%d",
-            L"線路ストック:%d/%d  線路の長さ:%d/%d  列車:%.2f  ボルト:%d")
+X(HudLine2, L"TRACKS READY:%d/%d  RAIL:%d/%d  TRAIN:%.2f  TRAIN BOLT:%d",
+            L"線路ストック:%d/%d  線路の長さ:%d/%d  列車:%.2f  列車ボルト:%d")
 X(HudBrake,    L"BRAKE %dS  ",        L"ブレーキ%d秒  ")             // int 残り秒数
 X(HudBridge,   L"BRIDGE (SLOW)  ",    L"橋で徐行中  ")
 X(HudDynamite, L"DYNAMITE:%d/%d",     L"ダイナマイト:%d/%d")         // int 本数, 容量
 X(HudHeld,     L"%ls x%d/%d",         L"%ls x%d/%d")                 // wchar_t* 物の名前, int 持っている数, 持てる数
+X(HudPlayerBolt, L"  BOLT:%d",       L"  ボルト:%d")                // int そのプレイヤーのボルト
 // ヒント: char* キー名 (キーボード1), char* キー名 (キーボード2), char* パッドのボタン名
 X(HudHintAction, L"ACTION: %hs / %hs / PAD %hs   (PICK UP, DEPOSIT, TAKE)",
                  L"アクション: %hs / %hs / パッド %hs   (拾う・預ける・取り出す)")
@@ -143,7 +153,7 @@ X(ResultClear,   L"STAGE CLEAR", L"ステージクリア")
 X(ResultOver,    L"GAME OVER",   L"ゲームオーバー")
 X(ResultTracks,  L"TRACKS LAID: %d",       L"敷いた線路: %d")          // int
 X(ResultDistance, L"DISTANCE: %d / %d",    L"到達距離: %d / %d")       // int 長さ, マップの幅
-X(ResultBolts,   L"BOLTS: %d",             L"ボルト: %d")              // int
+X(ResultBolts,   L"TRAIN BOLTS: %d   PLAYER BOLTS: %d", L"列車ボルト: %d   プレイヤーボルト: %d")   // int 列車用, int プレイヤー用 (全員の合計)
 X(ResultScore,   L"SCORE: %d",             L"スコア: %d")              // int
 X(ResultStagePlayers, L"STAGE: %d  PLAYERS: %d  %ls", L"ステージ: %d  人数: %d  難易度: %ls")   // int, int, wchar_t* 難易度の名前
 X(ResultPromptClear, L"ENTER / A: UPGRADE SHOP      T / BACK: TITLE",
@@ -153,7 +163,9 @@ X(ResultPromptOver,  L"ENTER / A: TITLE      R / Y: RETRY",
 
 // ---- 強化ショップ ----
 X(ShopTitle,            L"UPGRADE SHOP",   L"強化ショップ")
-X(ShopPagePlayers,      L"PLAYERS",        L"プレイヤー")
+X(ShopPagePlayer,       L"PLAYER %d",     L"プレイヤー%d")                       // int プレイヤー番号 (1 から)
+X(ShopBoltsTrain,       L"TRAIN BOLTS: %d",  L"列車ボルト: %d")                // int
+X(ShopBoltsPlayer,      L"PLAYER %d BOLTS: %d", L"プレイヤー%d ボルト: %d")    // int プレイヤー番号, int ボルト
 X(ShopPageWagonUpgrades, L"WAGON UPGRADES", L"車両強化")
 X(ShopPageWagons,       L"ADD WAGONS",     L"車両追加")
 X(ShopCost,    L"COST %d",     L"%dボルト")                           // int 値段

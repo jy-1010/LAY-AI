@@ -22,7 +22,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR, int)
     // 描画領域が kWindowWidth x kWindowHeight になるよう、枠の分を足してウィンドウの大きさを決める
     RECT rc = { 0, 0, (LONG)cfg::kWindowWidth, (LONG)cfg::kWindowHeight };
     AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
-    HWND hwnd = CreateWindowW(wc.lpszClassName, L"Unrailed風 (DirectX11 Instancing)",
+    HWND hwnd = CreateWindowW(wc.lpszClassName, L"LAY - BLUE CHICKEN(FIN)",
                               WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                               rc.right - rc.left, rc.bottom - rc.top, nullptr, nullptr, hi, nullptr);
 
