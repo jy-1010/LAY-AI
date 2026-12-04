@@ -16,19 +16,46 @@ constexpr const wchar_t* kSettingsFileName = L"settings.ini";   // 設定の保�
 constexpr size_t kTextBufferSize = 192;                         // 文字列の作業用バッファ (文字数)
 
 // ---- メニューの項目 (文字列の ID と、カーソル位置の番号を同じ並びで定義する) ----
-const Str kTitleItems[] = { Str::TitleStart, Str::CommonSettings, Str::TitleQuit };
-enum TitleItem { kTitleStart, kTitleSettings, kTitleQuit, kTitleItemCount };
+const Str kTitleItems[] = { Str::TitleStart, Str::TitleTutorial, Str::RowDifficulty, Str::CommonSettings, Str::TitleQuit };
+enum TitleItem { kTitleStart, kTitleTutorial, kTitleDifficulty, kTitleSettings, kTitleQuit, kTitleItemCount };
 static_assert(sizeof(kTitleItems) / sizeof(kTitleItems[0]) == kTitleItemCount, "タイトルの項目数が合っていない");
 
 const Str kPauseItems[] = { Str::PauseResume, Str::PauseRetry, Str::CommonSettings, Str::CommonQuitToTitle };
 enum PauseItem { kPauseResume, kPauseRetry, kPauseSettings, kPauseQuit, kPauseItemCount };
 static_assert(sizeof(kPauseItems) / sizeof(kPauseItems[0]) == kPauseItemCount, "ポーズの項目数が合っていない");
 
-const Str kRowLabels[] = { Str::RowFullscreen, Str::RowVsync, Str::RowShowFps, Str::RowLanguage, Str::RowMaster,
-                           Str::RowMusic, Str::RowSfx, Str::RowKeyConfig, Str::RowReset, Str::CommonBack };
-enum SettingsRow { kRowFullscreen, kRowVsync, kRowShowFps, kRowLanguage, kRowMaster, kRowMusic, kRowSfx,
-                   kRowKeyConfig, kRowReset, kRowBack, kRowCount };
+const Str kRowLabels[] = { Str::RowFullscreen, Str::RowVsync, Str::RowShowFps, Str::RowLanguage, Str::RowDifficulty,
+                           Str::RowCustom, Str::RowMaster, Str::RowMusic, Str::RowSfx, Str::RowKeyConfig,
+                           Str::RowReset, Str::CommonBack };
+enum SettingsRow { kRowFullscreen, kRowVsync, kRowShowFps, kRowLanguage, kRowDifficulty, kRowCustom,
+                   kRowMaster, kRowMusic, kRowSfx, kRowKeyConfig, kRowReset, kRowBack, kRowCount };
 static_assert(sizeof(kRowLabels) / sizeof(kRowLabels[0]) == kRowCount, "設定の項目数が合っていない");
+
+// 難易度の名前 (cfg::kDifficulty の並び + カスタム)
+const Str kDifficultyNames[cfg::kDifficultyCount] = { Str::DiffEasy, Str::DiffNormal, Str::DiffHard, Str::DiffCustom };
+
+// カスタム難易度の編集画面の行: 基本設定 (5項目) → 初期強化 (強化の数だけ) → RESET → BACK
+enum CustomRow { kCustomRowStartSpeed, kCustomRowAccel, kCustomRowStageStep, kCustomRowBolts, kCustomRowObstacles,
+                 kCustomRowUpgradeFirst,
+                 kCustomRowReset = kCustomRowUpgradeFirst + kUpgradeCount, kCustomRowBack, kCustomRowCount };
+const Str kCustomParamLabels[] = { Str::CustomStartSpeed, Str::CustomAccel, Str::CustomStageStep,
+                                   Str::CustomBolts, Str::CustomObstacles };
+
+// チュートリアルの手順 (番号と、画面に出す説明を同じ並びで定義する)
+enum TutorialStep { kTutMove, kTutPickWood, kTutDepositWood, kTutPickIron, kTutDepositIron, kTutWaitCraft,
+                    kTutTakeTracks, kTutPlaceTrack, kTutPickWood2, kTutBuildBridge, kTutDrop, kTutPickUp,
+                    kTutPause, kTutDone, kTutorialStepCount };
+const Str kTutorialTexts[] = { Str::TutStep0, Str::TutStep1, Str::TutStep2, Str::TutStep3, Str::TutStep4,
+                               Str::TutStep5, Str::TutStep6, Str::TutStep7, Str::TutStep8, Str::TutStep9,
+                               Str::TutStep10, Str::TutStep11, Str::TutStep12, Str::TutStep13 };
+static_assert(sizeof(kTutorialTexts) / sizeof(kTutorialTexts[0]) == kTutorialStepCount, "チュートリアルの手順の数が合っていない");
+
+// min..max を step 刻みで dir 方向に 1つ動かす (誤差が溜まらないよう、刻みの番号に直して計算する)
+float StepFloat(float v, const cfg::FloatRange& r, int dir)
+{
+    const float n = floorf(v / r.step + cfg::kHalf) + (float)dir;
+    return std::min(std::max(n * r.step, r.min), r.max);
+}
 
 // キーコンフィグのページ (対象の入力) と、操作の名前
 enum KeyPage { kKeyPageKeyboard1, kKeyPageKeyboard2, kKeyPagePad, kKeyPageCount };
@@ -224,14 +251,28 @@ void App::Enter(Scene s)
     switch (s) {
     case Scene::Title:
         input_.ClearPlayers(game_);                     // プレイヤー全員を退出
+        tutorial_ = false;
+        ApplyDifficulty();
         game_.Reset((uint32_t)GetTickCount());          // 背景に見せるマップ
         demoT_ = 0.0f;
         break;
     case Scene::Playing:
         switch (startMode_) {                           // 参加中のプレイヤーはどれでも維持される
-        case StartMode::New:   game_.Reset((uint32_t)GetTickCount());        break;   // ステージ1から
-        case StartMode::Next:  game_.NextStage((uint32_t)GetTickCount());    break;   // 次のステージ (スコア・在庫を引き継ぎ)
-        case StartMode::Retry: game_.RestartStage((uint32_t)GetTickCount()); break;   // 今のステージをやり直す
+        case StartMode::New:                                                            // ステージ1から
+            tutorial_ = false;
+            ApplyDifficulty();                                                          // 選んだ難易度 (カスタムなら初期強化も)
+            game_.Reset((uint32_t)GetTickCount());
+            break;
+        case StartMode::Tutorial:                                                       // チュートリアルの専用ステージ
+            tutorial_ = true;
+            StartTutorialProgress();
+            game_.StartTutorial((uint32_t)GetTickCount());
+            break;
+        case StartMode::Next:  game_.NextStage((uint32_t)GetTickCount());    break;     // 次のステージ (スコア・在庫を引き継ぎ)
+        case StartMode::Retry:                                                          // 今のステージをやり直す
+            if (tutorial_) { StartTutorialProgress(); game_.StartTutorial((uint32_t)GetTickCount()); }
+            else           game_.RestartStage((uint32_t)GetTickCount());
+            break;
         }
         if (joinOnEnter_) {                             // タイトルで「決定」した入力を 1P として参加させる
             input_.JoinFromMenu(game_, pendingMenu_);
@@ -241,6 +282,7 @@ void App::Enter(Scene s)
         break;
     case Scene::Settings:
     case Scene::KeyConfig:
+    case Scene::CustomDifficulty:
     case Scene::Paused:
     case Scene::Shop:
         shopPage_ = 0;                                  // 最初のページ (プレイヤー) から
@@ -279,6 +321,7 @@ void App::UpdateBgm()
 {
     Scene effective = scene_;
     if (scene_ == Scene::Settings || scene_ == Scene::KeyConfig) effective = settingsReturn_;   // 設定は開いた元の画面の曲を続ける
+    if (scene_ == Scene::CustomDifficulty) effective = customReturn_;
     switch (effective) {
     case Scene::Title:
     case Scene::Shop:     audio_.PlayBgm(Bgm::Menu); break;
@@ -345,6 +388,12 @@ void App::Update(float dt, float realDt)
         if (settingsReturn_ == Scene::Title) UpdateDemoCamera(dt);
         UpdateKeyConfig(dt, canInput);
         break;
+    case Scene::CustomDifficulty: {
+        if (customReturn_ == Scene::Title) UpdateDemoCamera(dt);
+        const MenuInput mi = input_.PollMenu(hwnd_, dt);
+        if (canInput) UpdateCustom(mi);
+        break;
+    }
     case Scene::Playing:
         UpdatePlaying(dt, canInput);
         break;
@@ -367,21 +416,37 @@ void App::Update(float dt, float realDt)
     }
 }
 
-// ---- タイトル: START / SETTINGS / QUIT ----
 void App::UpdateTitle(const MenuInput& mi)
 {
     MoveCursor(mi, kTitleItemCount);
+
+    // 難易度の行: 左右で イージー → ノーマル → ハード → カスタム
+    const int dir = (mi.right ? 1 : 0) - (mi.left ? 1 : 0);
+    if (cursor_ == kTitleDifficulty && dir != 0) {
+        settings_.difficulty = (settings_.difficulty + dir + cfg::kDifficultyCount) % cfg::kDifficultyCount;
+        audio_.PlaySfx(Sfx::Select);
+        return;
+    }
     if (!mi.confirm) return;
 
     audio_.PlaySfx(Sfx::Confirm);
     switch (cursor_) {
-    case kTitleStart:    Request(Scene::Playing, StartMode::New, &mi); break;   // 決定した入力が 1P になる
-    case kTitleSettings: OpenSettings(Scene::Title);                   break;
-    case kTitleQuit:     PostQuitMessage(0);                           break;
+    case kTitleStart:                                                           // 決定した入力が 1P になる
+        settings_.Save(settingsPath_);                                          // 選んだ難易度を保存
+        Request(Scene::Playing, StartMode::New, &mi);
+        break;
+    case kTitleTutorial:
+        Request(Scene::Playing, StartMode::Tutorial, &mi);
+        break;
+    case kTitleDifficulty:                                                      // 決定: カスタムなら編集画面へ、それ以外は次の難易度へ
+        if (settings_.difficulty == cfg::kDifficultyCustom) OpenCustom(Scene::Title);
+        else settings_.difficulty = (settings_.difficulty + 1) % cfg::kDifficultyCount;
+        break;
+    case kTitleSettings: OpenSettings(Scene::Title); break;
+    case kTitleQuit:     settings_.Save(settingsPath_); PostQuitMessage(0); break;
     }
 }
 
-// ---- ゲーム中 ----
 void App::UpdatePlaying(float dt, bool canInput)
 {
     Input in[Game::MaxPlayers];
@@ -390,6 +455,7 @@ void App::UpdatePlaying(float dt, bool canInput)
 
     // ポーズ: 操作があった時、またはウィンドウが前面でなくなった時
     if (canInput && game_.GetState() == State::Playing && (pauseRequested || GetForegroundWindow() != hwnd_)) {
+        if (tutorial_ && pauseRequested) AdvanceTutorial({}, true);     // 「ポーズメニューを開こう」の手順
         audio_.PlaySfx(Sfx::Select);
         GoTo(Scene::Paused);
         return;
@@ -397,7 +463,8 @@ void App::UpdatePlaying(float dt, bool canInput)
 
     // 誰も参加していない間 (全員が退出/切断) は進行を止めて、参加を待つ
     if (fade_ != Fade::Out && game_.PlayerCount() > 0) game_.Update(dt, in);
-    PlayGameEvents();
+    const std::vector<GameEvent> events = PlayGameEvents();
+    if (tutorial_) AdvanceTutorial(events, false);
 
     if (game_.GetState() == State::Playing) {
         resultTimer_ = 0.0f;
@@ -408,10 +475,66 @@ void App::UpdatePlaying(float dt, bool canInput)
     }
 }
 
-// ゲーム内の出来事 → 効果音 / BGM
-void App::PlayGameEvents()
+// ---- チュートリアル ----
+void App::StartTutorialProgress()
 {
-    for (GameEvent e : game_.TakeEvents()) {
+    tutorialStep_ = 0;
+    tutorialMoveDist_ = 0.0f;
+    tutorialHasLast_ = false;
+}
+
+// 出来事 (拾った / 預けた / 置いた など) と持ち物から、今の手順が達成されたか判定して、次へ進める
+void App::AdvanceTutorial(const std::vector<GameEvent>& events, bool pauseRequested)
+{
+    if (tutorialStep_ >= kTutDone) return;                                  // 最後の「完了」では進まない
+
+    auto has = [&](GameEvent e) {
+        for (GameEvent x : events) if (x == e) return true;
+        return false;
+    };
+    auto someoneHolds = [&](Item it) {
+        for (int i = 0; i < Game::MaxPlayers; ++i)
+            if (game_.PlayerActive(i) && game_.PlayerHeld(i).item == it && game_.PlayerHeld(i).count > 0) return true;
+        return false;
+    };
+
+    bool done = false;
+    switch (tutorialStep_) {
+    case kTutMove:                                                          // 最初の参加者が歩いた距離を足していく
+        for (int i = 0; i < Game::MaxPlayers; ++i) {
+            if (!game_.PlayerActive(i)) continue;
+            float x, z;
+            game_.PlayerPosition(i, x, z);
+            if (tutorialHasLast_) tutorialMoveDist_ += sqrtf((x - tutorialLastX_) * (x - tutorialLastX_) + (z - tutorialLastZ_) * (z - tutorialLastZ_));
+            tutorialLastX_ = x; tutorialLastZ_ = z; tutorialHasLast_ = true;
+            break;
+        }
+        done = tutorialMoveDist_ >= cfg::kTutorialMoveGoal;
+        break;
+    case kTutPickWood:     done = has(GameEvent::Harvest) && someoneHolds(Item::Wood); break;
+    case kTutDepositWood:  done = has(GameEvent::Deposit);   break;
+    case kTutPickIron:     done = has(GameEvent::Harvest) && someoneHolds(Item::Iron); break;
+    case kTutDepositIron:  done = has(GameEvent::Deposit);   break;
+    case kTutWaitCraft:    done = has(GameEvent::Craft);     break;           // レール作成車両が線路を作った
+    case kTutTakeTracks:   done = someoneHolds(Item::Track); break;
+    case kTutPlaceTrack:   done = has(GameEvent::PlaceTrack); break;
+    case kTutPickWood2:    done = someoneHolds(Item::Wood);  break;           // 橋を架けるための木
+    case kTutBuildBridge:  done = has(GameEvent::BuildBridge); break;
+    case kTutDrop:         done = has(GameEvent::Drop);      break;
+    case kTutPickUp:       done = has(GameEvent::Pickup);    break;
+    case kTutPause:        done = pauseRequested;            break;
+    default: break;
+    }
+    if (done) {
+        ++tutorialStep_;
+        audio_.PlaySfx(Sfx::Buy);                                           // 達成の音
+    }
+}
+
+std::vector<GameEvent> App::PlayGameEvents()
+{
+    std::vector<GameEvent> events = game_.TakeEvents();
+    for (GameEvent e : events) {
         switch (e) {
         case GameEvent::Harvest:     audio_.PlaySfx(Sfx::Harvest);  break;
         case GameEvent::PlaceTrack:  audio_.PlaySfx(Sfx::Place);    break;
@@ -433,6 +556,13 @@ void App::PlayGameEvents()
         case GameEvent::GameOver:    audio_.PlayBgm(Bgm::None); audio_.PlaySfx(Sfx::GameOver); break;
         }
     }
+    return events;
+}
+
+// 選んだ難易度を Game に渡す。カスタムの時は、数値と「初期強化」も渡す
+void App::ApplyDifficulty()
+{
+    game_.SetDifficulty(settings_.difficulty, settings_.custom, settings_.customUpgrades);
 }
 
 // ---- ポーズ: RESUME / RETRY STAGE / SETTINGS / QUIT TO TITLE ----
@@ -484,6 +614,15 @@ void App::UpdateSettings(const MenuInput& mi)
             settings_.language = (settings_.language == Language::Japanese) ? Language::English : Language::Japanese;
             changed = true;
         }
+        break;
+    case kRowDifficulty:                                        // 難易度: 左右か決定で イージー → ノーマル → ハード → カスタム
+        if (dir != 0 || mi.confirm) {
+            settings_.difficulty = (settings_.difficulty + (dir != 0 ? dir : 1) + cfg::kDifficultyCount) % cfg::kDifficultyCount;
+            changed = true;
+        }
+        break;
+    case kRowCustom:                                            // カスタム難易度の編集画面へ
+        if (mi.confirm) { audio_.PlaySfx(Sfx::Confirm); OpenCustom(Scene::Settings); return; }
         break;
     case kRowMaster:     stepVolume(settings_.masterVolume); break;
     case kRowMusic:      stepVolume(settings_.musicVolume);  break;
@@ -587,6 +726,72 @@ void App::UpdateKeyConfig(float dt, bool canInput)
     }
 }
 
+// ---- カスタム難易度の編集: 基本設定の数値と、ゲーム開始時の強化 (初期強化) をゲーム内で決める ----
+void App::OpenCustom(Scene from)
+{
+    customReturn_ = from;
+    GoTo(Scene::CustomDifficulty);
+}
+
+void App::CloseCustom()
+{
+    settings_.Save(settingsPath_);
+    GoTo(customReturn_);
+    cursor_ = (customReturn_ == Scene::Title) ? kTitleDifficulty : kRowCustom;     // 開いた項目にカーソルを戻す
+}
+
+void App::UpdateCustom(const MenuInput& mi)
+{
+    if (mi.cancel) { audio_.PlaySfx(Sfx::Back); CloseCustom(); return; }
+    MoveCursor(mi, kCustomRowCount);
+
+    cfg::DifficultyParams& c = settings_.custom;
+    int* levels = settings_.customUpgrades;
+    const int dir = (mi.right ? 1 : 0) - (mi.left ? 1 : 0);
+
+    if (dir != 0) {
+        bool changed = true;
+        switch (cursor_) {
+        case kCustomRowStartSpeed: c.trainStartSpeed = StepFloat(c.trainStartSpeed, cfg::kCustomStartSpeed, dir); break;
+        case kCustomRowAccel:      c.trainAccel      = StepFloat(c.trainAccel,      cfg::kCustomAccel,      dir); break;
+        case kCustomRowStageStep:  c.stageSpeedStep  = StepFloat(c.stageSpeedStep,  cfg::kCustomStageStep,  dir); break;
+        case kCustomRowBolts:
+            c.boltCount = std::min(std::max(c.boltCount + dir * cfg::kCustomBoltStep, cfg::kCustomBoltMin), cfg::kCustomBoltMax);
+            break;
+        case kCustomRowObstacles:  c.obstacleScale   = StepFloat(c.obstacleScale,   cfg::kCustomObstacle,   dir); break;
+        default:
+            changed = false;
+            if (cursor_ >= kCustomRowUpgradeFirst && cursor_ < kCustomRowUpgradeFirst + kUpgradeCount) {   // 初期強化のレベル
+                const int i = cursor_ - kCustomRowUpgradeFirst;
+                const UpgradeInfo& info = kUpgradeInfo[i];
+                const bool locked = info.needs != Upgrade::Count && levels[(int)info.needs] == 0;          // 前提の車両が無い
+                if (locked) { audio_.PlaySfx(Sfx::Deny); return; }
+                const int next = std::min(std::max(levels[i] + dir, 0), info.maxLevel);
+                if (next != levels[i]) {
+                    levels[i] = next;
+                    if (info.kind == UpgradeKind::Wagon && next == 0)                                     // 車両を外したら、その車両の強化も外す
+                        for (int k = 0; k < kUpgradeCount; ++k)
+                            if (kUpgradeInfo[k].needs == (Upgrade)i) levels[k] = 0;
+                    changed = true;
+                }
+            }
+            break;
+        }
+        if (changed) audio_.PlaySfx(Sfx::Select);
+        return;
+    }
+    if (!mi.confirm) return;
+
+    if (cursor_ == kCustomRowReset) {                                       // 初期値に戻す
+        c = cfg::kDefaultCustom;
+        for (int i = 0; i < kUpgradeCount; ++i) levels[i] = 0;
+        audio_.PlaySfx(Sfx::Confirm);
+    } else if (cursor_ == kCustomRowBack) {
+        audio_.PlaySfx(Sfx::Back);
+        CloseCustom();
+    }
+}
+
 // ---- 結果画面 (ステージクリア / ゲームオーバー) ----
 void App::UpdateResult(const MenuInput& mi)
 {
@@ -654,6 +859,7 @@ void App::Render()
     case Scene::Title:    DrawTitleUi();         break;
     case Scene::Settings: DrawSettingsUi();      break;
     case Scene::KeyConfig: DrawKeyConfigUi();    break;
+    case Scene::CustomDifficulty: DrawCustomUi(); break;
     case Scene::Playing:  DrawPlayingUi();       break;
     case Scene::Paused:   DrawPausedUi();        break;
     case Scene::Clear:    DrawResultUi(true);    break;
@@ -674,17 +880,25 @@ void App::Render()
     r_.Present();
 }
 
-// 縦に並べたメニュー。選んでいる項目は金色で「> 項目 <」と表示する
-void App::DrawMenu(const Str* items, int count, float topY)
+// 文字列そのものを縦に並べたメニュー。選んでいる項目は金色で「> 項目 <」と表示する
+void App::DrawMenuTexts(const wchar_t* const* texts, int count, float topY)
 {
     wchar_t buf[kTextBufferSize];
     for (int i = 0; i < count; ++i) {
         const bool selected = (i == cursor_);
-        if (selected) swprintf_s(buf, L"> %ls <", Tr(items[i]));
-        else          swprintf_s(buf, L"%ls", Tr(items[i]));
+        if (selected) swprintf_s(buf, L"> %ls <", texts[i]);
+        else          swprintf_s(buf, L"%ls", texts[i]);
         ui_.TextCenter(r_, buf, topY + (float)i * ui::kMenuStep, ui::kMenuPx,
                        ToColor(selected ? ui::kColorGold : ui::kColorWhite));
     }
+}
+
+// 文字列の ID を並べたメニュー
+void App::DrawMenu(const Str* items, int count, float topY)
+{
+    const wchar_t* texts[ui::kMaxMenuItems];
+    for (int i = 0; i < count && i < ui::kMaxMenuItems; ++i) texts[i] = Tr(items[i]);
+    DrawMenuTexts(texts, std::min(count, ui::kMaxMenuItems), topY);
 }
 
 void App::DrawTitleUi()
@@ -694,7 +908,17 @@ void App::DrawTitleUi()
     ui_.TextCenter(r_, "UNRAILED", ui::kTitleLogoY, ui::kTitleLogoPx, ToColor(ui::kColorGold));    // ロゴは両言語とも同じ
     ui_.TextCenter(r_, Tr(Str::TitleSubtitle), ui::kTitleSubY, ui::kTitleSubPx, ToColor(ui::kColorWhite));
 
-    DrawMenu(kTitleItems, kTitleItemCount, ui::kMenuTopY);
+    // メニュー: 難易度の行は「難易度: ノーマル」のように今の値を見せる (左右で変更、カスタムは決定で編集)
+    wchar_t rows[kTitleItemCount][kTextBufferSize];
+    const wchar_t* texts[kTitleItemCount];
+    for (int i = 0; i < kTitleItemCount; ++i) {
+        if (i == kTitleDifficulty)
+            swprintf_s(rows[i], L"%ls: %ls", Tr(Str::RowDifficulty), Tr(kDifficultyNames[settings_.difficulty]));
+        else
+            swprintf_s(rows[i], L"%ls", Tr(kTitleItems[i]));
+        texts[i] = rows[i];
+    }
+    DrawMenuTexts(texts, kTitleItemCount, ui::kMenuTopY);
 
     ui_.TextCenter(r_, Tr(Str::TitleHint1), ui::kTitleHint1Y, ui::kTitleHintPx, ToColor(ui::kColorGray));
     ui_.TextCenter(r_, Tr(Str::TitleHint2), ui::kTitleHint2Y, ui::kTitleHintPx, ToColor(ui::kColorGray));
@@ -709,8 +933,8 @@ void App::DrawPlayingUi()
     if (game_.PlayerCount() == 0 && BlinkOn(time_))
         ui_.TextCenter(r_, Tr(Str::JoinPrompt), ui::kBannerY, ui::kJoinPromptPx, ToColor(ui::kColorWhite));
 
-    // ステージ開始直後は「STAGE n」
-    if (game_.GetState() == State::Playing && time_ < ui::kStageBannerTime) {
+    // ステージ開始直後は「STAGE n」 (チュートリアルでは出さない)
+    if (!tutorial_ && game_.GetState() == State::Playing && time_ < ui::kStageBannerTime) {
         swprintf_s(buf, Tr(Str::BannerStage), game_.Stage());
         ui_.TextCenter(r_, buf, ui::kBannerY, ui::kBannerPx, ToColor(ui::kColorWhite));
     }
@@ -726,6 +950,9 @@ void App::DrawPlayingUi()
         ui_.TextCenter(r_, Tr(Str::BannerDerailed), ui::kBannerY, ui::kBannerPx, ToColor(ui::kColorRed));
     else if (game_.GetState() == State::Clear)
         ui_.TextCenter(r_, Tr(Str::BannerGoal), ui::kBannerY, ui::kBannerPx, ToColor(ui::kColorGold));
+
+    // チュートリアルの案内 (今やること)
+    if (tutorial_) DrawTutorialPanel();
 
     // ---- HUD ----
     // チームの状態: 貨物車両の中身 (木・鉄 / 積載量)
@@ -859,6 +1086,92 @@ void App::DrawKeyConfigUi()
     ui_.TextCenter(r_, Tr(Str::KeyHint), ui::kKeyHintY, ui::kHintPx, ToColor(ui::kColorGray));
 }
 
+// チュートリアルの案内パネル: ステップ番号と、今やること
+void App::DrawTutorialPanel()
+{
+    ui_.Rect(r_, 0, ui::kTutorialPanelY, ui_.Width(), ui::kTutorialPanelH, ToColor(ui::kTutorialDim), ui::kZDim);
+    wchar_t buf[kTextBufferSize];
+    swprintf_s(buf, Tr(Str::TutorialLabel), std::min(tutorialStep_ + 1, (int)kTutorialStepCount), (int)kTutorialStepCount);
+    ui_.TextCenter(r_, buf, ui::kTutorialLabelY, ui::kTutorialLabelPx, ToColor(ui::kColorGold));
+    ui_.TextCenter(r_, Tr(kTutorialTexts[std::min(tutorialStep_, (int)kTutorialStepCount - 1)]),
+                   ui::kTutorialTextY, ui::kTutorialTextPx, ToColor(ui::kColorWhite));
+}
+
+// カスタム難易度の編集: 行が多いので、カーソルに合わせてスクロールする一覧
+void App::DrawCustomUi()
+{
+    ui_.Rect(r_, 0, 0, ui_.Width(), ui_.Height(), ToColor(ui::kSettingsDim), ui::kZDim);
+    ui_.TextCenter(r_, Tr(Str::CustomTitle), ui::kCustomTitleY, ui::kCustomTitlePx, ToColor(ui::kColorGold));
+
+    wchar_t buf[kTextBufferSize];
+    // 今いる区分の見出しと、行の番号
+    const bool inUpgrades = cursor_ >= kCustomRowUpgradeFirst;
+    ui_.Text(r_, Tr(inUpgrades ? Str::CustomSectionUpgrades : Str::CustomSectionParams),
+             (ui_.Width() - ui::kCustomPanelWidth) * cfg::kHalf, ui::kCustomSectionY, ui::kCustomSectionPx, ToColor(ui::kColorGreen));
+    swprintf_s(buf, Tr(Str::CustomRowCount), cursor_ + 1, (int)kCustomRowCount);
+    ui_.Text(r_, buf, (ui_.Width() + ui::kCustomPanelWidth) * cfg::kHalf - ui_.TextWidth(buf, ui::kCustomTextPx), ui::kCustomCountY,
+             ui::kCustomTextPx, ToColor(ui::kColorGray));
+
+    // カーソルが見える範囲に収まるようにスクロール
+    const int visible = std::min(ui::kCustomVisibleRows, (int)kCustomRowCount);
+    const int first = std::min(std::max(cursor_ - visible / 2, 0), (int)kCustomRowCount - visible);
+
+    const cfg::DifficultyParams& c = settings_.custom;
+    const float panelX = (ui_.Width() - ui::kCustomPanelWidth) * cfg::kHalf;
+    const float px = ui::kCustomTextPx;
+
+    for (int n = 0; n < visible; ++n) {
+        const int row = first + n;
+        const float y = ui::kCustomTopY + (float)n * ui::kCustomRowStep;
+        const bool selected = (row == cursor_);
+        const float valueX = panelX + ui::kCustomValueOffset;
+
+        // 初期強化の行: 前提の車両が無いものは暗く表示
+        const int upIndex = row - kCustomRowUpgradeFirst;
+        const bool isUpgrade = upIndex >= 0 && upIndex < kUpgradeCount;
+        bool locked = false;
+        if (isUpgrade) {
+            const Upgrade needs = kUpgradeInfo[upIndex].needs;
+            locked = needs != Upgrade::Count && settings_.customUpgrades[(int)needs] == 0;
+        }
+        const XMFLOAT4 color = ToColor(selected ? ui::kColorGold : (locked ? ui::kColorBarOff : ui::kColorWhite));
+        if (selected) ui_.Text(r_, L">", panelX - ui_.MarkerWidth(px), y, px, color);
+
+        if (row < kCustomRowUpgradeFirst) {                                   // 基本設定
+            ui_.Text(r_, Tr(kCustomParamLabels[row]), panelX, y, px, color);
+            switch (row) {
+            case kCustomRowStartSpeed: swprintf_s(buf, Tr(Str::CustomValueSpeed), c.trainStartSpeed); break;
+            case kCustomRowAccel:      swprintf_s(buf, Tr(Str::CustomValueAccel), c.trainAccel);      break;
+            case kCustomRowStageStep:  swprintf_s(buf, Tr(Str::CustomValueSpeed), c.stageSpeedStep);  break;
+            case kCustomRowBolts:      swprintf_s(buf, Tr(Str::CustomValueCount), c.boltCount);       break;
+            default:                   swprintf_s(buf, Tr(Str::CustomValuePercent),
+                                                  (int)(c.obstacleScale * (float)cfg::kPercent + cfg::kHalf)); break;
+            }
+            ui_.Text(r_, buf, valueX, y, px, color);
+        } else if (isUpgrade) {                                               // 初期強化: レベルバー + Lv
+            const UpgradeInfo& info = kUpgradeInfo[upIndex];
+            ui_.Text(r_, Tr(info.name), panelX, y, px, color);
+            const int level = settings_.customUpgrades[upIndex];
+            const cfg::Rgb& on = (info.kind == UpgradeKind::Player) ? ui::kColorGold
+                               : (info.kind == UpgradeKind::Train)  ? ui::kColorGreen : ui::kColorCyan;
+            for (int k = 0; k < info.maxLevel; ++k)
+                ui_.Rect(r_, valueX + (float)k * (ui::kShopCellW + ui::kShopCellGap), y,
+                         ui::kShopCellW, ui::kShopCellH, ToColor(k < level ? on : ui::kColorBarOff), ui::kZText);
+            if (locked) {
+                ui_.Text(r_, Tr(Str::ShopLocked), valueX + (float)info.maxLevel * (ui::kShopCellW + ui::kShopCellGap) + ui::kVolumeNumberGap,
+                         y, px, ToColor(ui::kColorRed));
+            } else {
+                swprintf_s(buf, Tr(Str::CustomLevel), level, info.maxLevel);
+                ui_.Text(r_, buf, valueX + (float)info.maxLevel * (ui::kShopCellW + ui::kShopCellGap) + ui::kVolumeNumberGap,
+                         y, px, color);
+            }
+        } else {                                                              // RESET / BACK
+            ui_.Text(r_, Tr(row == kCustomRowReset ? Str::RowReset : Str::CommonBack), panelX, y, px, color);
+        }
+    }
+    ui_.TextCenter(r_, Tr(Str::CustomHint), ui::kCustomHintY, ui::kHintPx, ToColor(ui::kColorGray));
+}
+
 void App::DrawPausedUi()
 {
     // ゲーム画面 (止まったまま) の上に暗幕とメニュー
@@ -904,6 +1217,7 @@ void App::DrawSettingsUi()
         case kRowShowFps:    ui_.Text(r_, Tr(settings_.showFps    ? Str::CommonOn : Str::CommonOff), valueX, y, px, color); break;
         case kRowLanguage:   ui_.Text(r_, Tr(settings_.language == Language::Japanese ? Str::LangJapanese : Str::LangEnglish),
                                       valueX, y, px, color); break;
+        case kRowDifficulty: ui_.Text(r_, Tr(kDifficultyNames[settings_.difficulty]), valueX, y, px, color); break;
         case kRowMaster:     DrawVolumeBar(valueX, y, settings_.masterVolume, selected); break;
         case kRowMusic:      DrawVolumeBar(valueX, y, settings_.musicVolume,  selected); break;
         case kRowSfx:        DrawVolumeBar(valueX, y, settings_.sfxVolume,    selected); break;
@@ -1012,7 +1326,7 @@ void App::DrawResultUi(bool clear)
     ui_.TextCenter(r_, buf, ui::kResultLine2Y, ui::kResultLine2Px, ToColor(ui::kColorGold));
     swprintf_s(buf, Tr(Str::ResultScore), game_.Score());
     ui_.TextCenter(r_, buf, ui::kResultLine3Y, ui::kResultLine3Px, ToColor(ui::kColorWhite));
-    swprintf_s(buf, Tr(Str::ResultStagePlayers), game_.Stage(), game_.PlayerCount());
+    swprintf_s(buf, Tr(Str::ResultStagePlayers), game_.Stage(), game_.PlayerCount(), Tr(kDifficultyNames[game_.Difficulty()]));
     ui_.TextCenter(r_, buf, ui::kResultLine4Y, ui::kResultLine4Px, ToColor(ui::kColorGray));
 
     if (BlinkOn(time_))

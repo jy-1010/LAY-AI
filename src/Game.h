@@ -103,6 +103,12 @@ public:
 
     // ---- ステージの開始 ----
     void Reset(uint32_t seed);              // 最初から (ステージ1・スコア0)。参加中のプレイヤーは維持
+    void StartTutorial(uint32_t seed);      // チュートリアル用の専用ステージ (列車はゆっくりで、ゲームオーバーにならない)
+    // 難易度 (0 = イージー, 1 = ノーマル, 2 = ハード, 3 = カスタム)。次に始めるステージから反映される。
+    //   custom / customUpgrades はカスタムの時に使う (数値と、ゲーム開始時の強化のレベル)
+    void SetDifficulty(int d, const cfg::DifficultyParams& custom, const int customUpgrades[kUpgradeCount]);
+    int  Difficulty() const { return difficulty_; }
+    bool IsTutorial() const { return tutorial_; }
     void NextStage(uint32_t seed);          // クリア後に次のステージへ (スコア・ボルト・貨物・持ち物は引き継ぐ)
     void RestartStage(uint32_t seed);       // 今のステージをやり直す (ステージ開始時の状態に戻す)
 
@@ -122,6 +128,7 @@ public:
     int   Iron() const     { return cargoIron_; }        // 貨物車両に積んである鉄
     int   Tracks() const   { return crafterTracks_; }    // レール作成車両にある線路 (取り出せる数)
     bool  PlayerActive(int i) const { return players_[i].active; }
+    void  PlayerPosition(int i, float& x, float& z) const { x = players_[i].px; z = players_[i].pz; }
     HeldItem PlayerHeld(int i) const { return players_[i].held; }   // プレイヤー i が持っている物
     int   Bolts() const    { return bolts_; }            // 使えるボルト (ショップで消費する)
     int   PathLength() const { return (int)path_.size(); }
@@ -173,6 +180,7 @@ private:
 
     // --- ステージ生成 ---
     void StartStage(uint32_t seed);         // 現在の stage_ でステージを作って開始状態にする
+    void BuildTutorialStage();              // チュートリアルの地形 (決まった配置)
     void RebuildTrain();                    // 買った車両に合わせて train_ を作り直す
     void Emit(GameEvent e) { events_.push_back(e); }
     uint32_t Rand();
@@ -271,6 +279,12 @@ private:
     int   dynamiteAtStageStart_ = 0;
     HeldItem heldAtStageStart_[MaxPlayers];
     int   pondCount_ = 0, boulderClusters_ = 0;      // このステージの池・岩の塊の数
+    int   boltCount_ = 0;                            // このステージのボルトの数
+    int   difficulty_ = cfg::kNormalDifficulty;      // 難易度
+    cfg::DifficultyParams customParams_ = cfg::kDefaultCustom;   // カスタムの数値
+    int   customUpgrades_[kUpgradeCount] = {};       // カスタムの初期強化 (ゲーム開始時のレベル)
+    bool  tutorial_ = false;                         // チュートリアル中か
+    float trainAccel_ = 0;                           // 列車の加速量 (難易度で決まる)
     float trainStartSpeed_ = 0, trainMaxSpeed_ = 0;  // このステージの列車の速度
 
     float trainPos_ = 0;                // path_ 上の位置 (セル番号, 小数)

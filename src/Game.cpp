@@ -219,7 +219,7 @@ void Game::ScatterBolts()
 {
     boltItems_.clear();
     const int minX = cfg::kResourceMinX, maxX = cfg::kResourceMaxX;
-    for (int attempt = 0; attempt < cfg::kBoltMaxAttempts && (int)boltItems_.size() < cfg::kBoltCount; ++attempt) {
+    for (int attempt = 0; attempt < cfg::kBoltMaxAttempts && (int)boltItems_.size() < boltCount_; ++attempt) {
         const IVec2 c = { minX + (int)(Rand() % (maxX - minX + 1)), (int)(Rand() % H) };
         if (map_[c.z][c.x] != Tile::Grass) continue;                // 草地だけ
         bool taken = false;                                          // 同じマスに2個置かない
@@ -241,6 +241,25 @@ void Game::ScatterCrystals()
         for (const IVec2& o : crystals_)  if (o.x == c.x && o.z == c.z) { taken = true; break; }
         if (!taken) crystals_.push_back(c);
     }
+}
+
+// チュートリアルの地形: 初期線路と、手順に必要な 木・岩・川 だけを決まった場所に置く
+void Game::BuildTutorialStage()
+{
+    ClearMap();
+    path_.clear();
+    for (int x = 0; x < cfg::kInitialRailLength; ++x) {
+        path_.push_back({ x, cfg::kRailRow });
+        onPath_[cfg::kRailRow][x] = true;
+    }
+    boltItems_.clear();
+    crystals_.clear();
+
+    for (const cfg::Vec2f& c : cfg::tutorial::kTrees) map_[(int)c.z][(int)c.x] = Tile::Tree;
+    for (const cfg::Vec2f& c : cfg::tutorial::kRocks) map_[(int)c.z][(int)c.x] = Tile::Rock;
+    for (int z = cfg::tutorial::kWaterMinZ; z <= cfg::tutorial::kWaterMaxZ; ++z)
+    for (int x = cfg::tutorial::kWaterMinX; x <= cfg::tutorial::kWaterMaxX; ++x)
+        map_[z][x] = Tile::Water;
 }
 
 void Game::BuildStage()
@@ -278,11 +297,30 @@ void Game::Reset(uint32_t seed)
     scoreBase_ = 0;
     bolts_ = 0;
     boltsCollected_ = 0;
-    for (int& level : upgradeLevel_) level = 0;                      // 強化も最初から
+    // 強化も最初から: 普通は 0。カスタム難易度では、ゲーム内で選んだ「初期強化」から始める
+    for (int i = 0; i < kUpgradeCount; ++i)
+        upgradeLevel_[i] = (difficulty_ == cfg::kDifficultyCustom) ? customUpgrades_[i] : 0;
     cargoWood_ = cargoIron_ = 0;                                     // 最初からなので貨物も空
     dynamiteStock_ = 0;
     for (Player& p : players_) p.held = HeldItem();                  // 誰も何も持っていない
+    tutorial_ = false;
     StartStage(seed);
+}
+
+// チュートリアル: Reset と同じく最初からだが、専用のステージで始める
+void Game::StartTutorial(uint32_t seed)
+{
+    Reset(seed);                                                     // 一度ふつうに作り直してから
+    tutorial_ = true;
+    for (int& level : upgradeLevel_) level = 0;                      // チュートリアルは強化なしで (カスタムの初期強化は使わない)
+    StartStage(seed);                                                // チュートリアルのステージにする
+}
+
+void Game::SetDifficulty(int d, const cfg::DifficultyParams& custom, const int customUpgrades[kUpgradeCount])
+{
+    difficulty_ = std::min(std::max(d, 0), cfg::kDifficultyCount - 1);
+    customParams_ = custom;
+    for (int i = 0; i < kUpgradeCount; ++i) customUpgrades_[i] = customUpgrades[i];
 }
 
 void Game::NextStage(uint32_t seed)
@@ -307,14 +345,23 @@ void Game::StartStage(uint32_t seed)
 {
     rng_ = seed ? seed : 1;              // xorshift は 0 だと止まるので 1 に置き換える
 
-    // ステージが進むほど難しくする
+    // 難易度とステージ数で、列車の速さ・障害物・ボルトの数が決まる。ステージが進むほど難しくなる
+    const cfg::DifficultyParams& dp = (difficulty_ == cfg::kDifficultyCustom) ? customParams_ : cfg::kDifficulty[difficulty_];
     const int extra = stage_ - 1;
-    pondCount_       = std::min(cfg::kPondCount + extra * cfg::kPondPerStage, cfg::kPondMaxCount);
-    boulderClusters_ = std::min(cfg::kBoulderClusters + extra * cfg::kBoulderPerStage, cfg::kBoulderMaxClusters);
-    trainStartSpeed_ = std::min(cfg::kTrainStartSpeed + extra * cfg::kStageSpeedStep, cfg::kTrainSpeedCap);
-    trainMaxSpeed_   = std::min(cfg::kTrainMaxSpeed   + extra * cfg::kStageSpeedStep, cfg::kTrainSpeedCap);
+    const float speedStep = (float)extra * dp.stageSpeedStep;                       // クリアごとの 初速の追加
+    pondCount_       = std::min((int)((float)(cfg::kPondCount + extra * cfg::kPondPerStage) * dp.obstacleScale + cfg::kHalf),
+                                cfg::kPondMaxCount);
+    boulderClusters_ = std::min((int)((float)(cfg::kBoulderClusters + extra * cfg::kBoulderPerStage) * dp.obstacleScale + cfg::kHalf),
+                                cfg::kBoulderMaxClusters);
+    boltCount_       = dp.boltCount;
+    trainAccel_      = dp.trainAccel;
+    trainStartSpeed_ = std::min(dp.trainStartSpeed + speedStep, cfg::kTrainSpeedCap);
+    // 最高速も、「ふつう」との初速の差だけずらす (初速が速い難易度で、すぐ頭打ちにならないように)
+    const float normalStart = cfg::kDifficulty[cfg::kNormalDifficulty].trainStartSpeed;
+    trainMaxSpeed_   = std::min(cfg::kTrainMaxSpeed + (dp.trainStartSpeed - normalStart) + speedStep, cfg::kTrainSpeedCap);
 
-    BuildStage();
+    if (tutorial_) BuildTutorialStage();
+    else           BuildStage();
 
     for (int i = 0; i < MaxPlayers; ++i) {                           // 参加中のプレイヤーは維持して位置だけ戻す
         players_[i].px = cfg::kSpawn[i].x;
@@ -327,7 +374,8 @@ void Game::StartStage(uint32_t seed)
     slowTimer_ = 0;
     collectTimer_ = mineTimer_ = dynamiteTimer_ = 0;
     for (Player& pl : players_) pl.noPickupTimer = 0;
-    crafterTracks_ = cfg::kInitialTracks;                            // レール作成車両には毎ステージ決まった数の線路が入っている
+    // レール作成車両には毎ステージ決まった数の線路が入っている (チュートリアルは 0 本から: 自分で作る手順を体験する)
+    crafterTracks_ = tutorial_ ? 0 : cfg::kInitialTracks;
     craftTimer_ = 0;
     groundItems_.clear();                                            // 落ちている物は前のステージのもの
     boltsAtStageStart_ = bolts_;                                     // やり直し用に開始時の状態を覚えておく
@@ -336,7 +384,7 @@ void Game::StartStage(uint32_t seed)
     cargoIronAtStageStart_ = cargoIron_;
     dynamiteAtStageStart_ = dynamiteStock_;
     for (int i = 0; i < MaxPlayers; ++i) heldAtStageStart_[i] = players_[i].held;
-    trainPos_ = cfg::kInitialTrainPos;
+    trainPos_ = tutorial_ ? cfg::kTutorialTrainPos : cfg::kInitialTrainPos;
     rushSpeed_ = 0;
     rushAnnounced_ = false;
     events_.clear();                                                 // 前のステージの出来事は捨てる
@@ -467,7 +515,8 @@ int Game::Score() const
 //   ・機関車が橋を渡っている間  : 徐行
 float Game::BaseSpeed() const
 {
-    float speed = std::min(trainMaxSpeed_, trainStartSpeed_ + cfg::kTrainAccel * time_);
+    if (tutorial_) return cfg::kTutorialTrainSpeed;                  // チュートリアルは ごくゆっくり
+    float speed = std::min(trainMaxSpeed_, trainStartSpeed_ + trainAccel_ * time_);
     speed *= BrakeMultiplier();
     if (slowTimer_ > 0.0f) speed *= cfg::kCrystalSlowFactor;
     if (OnBridge())        speed *= cfg::kBridgeSlowFactor;
@@ -1231,9 +1280,11 @@ void Game::Update(float dt, const Input in[MaxPlayers])
     trainPos_ += TrainSpeed() * dt;
     if (trainPos_ >= end) {                                          // 終端に到達
         trainPos_ = end;
-        const bool cleared = IsGoal(path_.back());                   // ゴール駅に着いていればクリア
-        state_ = cleared ? State::Clear : State::GameOver;
-        Emit(cleared ? GameEvent::Clear : GameEvent::GameOver);
+        if (!tutorial_) {                                            // チュートリアルは終端で止まるだけ (ゲームオーバーにならない)
+            const bool cleared = IsGoal(path_.back());               // ゴール駅に着いていればクリア
+            state_ = cleared ? State::Clear : State::GameOver;
+            Emit(cleared ? GameEvent::Clear : GameEvent::GameOver);
+        }
     }
 
     ResolveTrainCollisions();                                        // 列車に押されて車両の外へ出る

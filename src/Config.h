@@ -89,7 +89,6 @@ constexpr int   kPondMaxZ = kMapH - 2;
 constexpr int   kPondRetryMax = 12;        // ゴールに行けなくなる配置だった時の引き直し回数
 
 // ボルト
-constexpr int   kBoltCount       = 16;     // マップに置くボルトの数
 constexpr int   kBoltMaxAttempts = 1000;   // 置き場所の抽選回数の上限
 constexpr float kBoltPickupRadius = 0.6f;  // この距離まで近づくと拾える
 
@@ -99,7 +98,6 @@ constexpr int kScorePerBolt   = 50;        // ボルト 1個あたり
 constexpr int kScoreClearBonus = 500;      // クリアボーナス
 
 // ステージ進行 (ゴールすると次のステージへ。ステージが進むほど難しくなる)
-constexpr float kStageSpeedStep = 0.05f;   // ステージが進むごとの列車の速度の上乗せ (初速・最高速とも)
 constexpr float kTrainSpeedCap  = 1.60f;   // 最高速の上限
 constexpr int   kPondPerStage   = 1;       // ステージが進むごとに増える池の数
 constexpr int   kPondMaxCount   = 9;       // 池の数の上限
@@ -140,12 +138,52 @@ constexpr float kRespawnWidenMax    = 4.0f;   //                              �
 constexpr float kGoalRushAccel    = 4.0f;     // 加速 (マス/秒 毎秒)
 constexpr float kGoalRushMaxSpeed = 6.0f;     // 最高速 (マス/秒)
 
+// ============================ 難易度 =========================================
+// 難易度: イージー / ノーマル / ハード / カスタム。タイトルと設定で選ぶ。ステージの作り方と、列車の速さに反映される。
+struct DifficultyParams {
+    float trainStartSpeed;   // 列車の初速 (マス/秒。ステージ1)
+    float trainAccel;        // 加速度 (マス/秒 毎秒)
+    float stageSpeedStep;    // ステージをクリアするごとの、初速の増加量 (マス/秒)
+    int   boltCount;         // マップに置くボルトの数
+    float obstacleScale;     // 障害物 (池・壊れない岩の塊) の多さの倍率
+};
+constexpr int kPresetDifficultyCount = 3;                    // イージー / ノーマル / ハード
+constexpr int kDifficultyCustom = kPresetDifficultyCount;    // カスタム: 数値と初期強化をゲーム内で自分で決める
+constexpr int kDifficultyCount  = kPresetDifficultyCount + 1;
+constexpr int kNormalDifficulty = 1;                         // 「ノーマル」: ほかの定数 (kTrainMaxSpeed など) はこの難易度を基準にしている
+inline constexpr DifficultyParams kDifficulty[kPresetDifficultyCount] = {
+    //  初速   加速度  増加量  ボルト 障害物
+    { 0.20f, 0.004f, 0.03f, 24, 0.5f },    // イージー
+    { 0.30f, 0.006f, 0.05f, 16, 1.0f },    // ノーマル
+    { 0.45f, 0.010f, 0.08f, 10, 1.6f },    // ハード
+};
+inline constexpr DifficultyParams kDefaultCustom = { 0.30f, 0.006f, 0.05f, 16, 1.0f };   // カスタムの初期値 (ノーマルと同じ)
+
+// カスタムで選べる範囲 (min .. max を step 刻み)
+struct FloatRange { float min, max, step; };
+inline constexpr FloatRange kCustomStartSpeed = { 0.10f, 1.00f, 0.05f };   // 初速
+inline constexpr FloatRange kCustomAccel      = { 0.000f, 0.020f, 0.001f };// 加速度
+inline constexpr FloatRange kCustomStageStep  = { 0.00f, 0.20f, 0.01f };   // ステージクリアごとの増加量
+inline constexpr FloatRange kCustomObstacle   = { 0.0f, 2.0f, 0.1f };      // 障害物の多さ (倍率)
+constexpr int kCustomBoltMin = 0, kCustomBoltMax = 40, kCustomBoltStep = 1;   // マップのボルトの数
+
+// ============================ チュートリアル =================================
+// 手順を順に体験できる専用のステージ。列車はごくゆっくり進み、終端で止まるだけで、ゲームオーバーにはならない。
+constexpr float kTutorialTrainSpeed = 0.05f;   // 列車の速さ (マス/秒)
+constexpr float kTutorialTrainPos   = 5.0f;    // 列車の初期位置 (貨車がプレイヤーの近くに来る)
+constexpr float kTutorialMoveGoal   = 2.0f;    // 「歩いてみよう」が達成になる移動距離 (マス)
+namespace tutorial {
+// 木 / 岩 / 池 の位置 (マス座標)。スタート付近に必要な物だけを置く
+inline constexpr Vec2f kTrees[] = { {4, 3}, {5, 3}, {6, 3}, {9, 4}, {10, 4} };
+inline constexpr Vec2f kRocks[] = { {4, 11}, {5, 11}, {6, 11} };
+constexpr int kWaterMinX = 11, kWaterMaxX = 12;    // 線路が通る行 (z = 7) を横切る川。橋を架けて渡る
+constexpr int kWaterMinZ = 5,  kWaterMaxZ = 9;
+}
+
 // ============================ ゲームバランス =================================
 constexpr float kPlayerSpeed  = 5.0f;      // プレイヤーの移動速度 (マス/秒)
 constexpr float kPlayerRadius = 0.3f;      // 当たり判定の半径
-constexpr float kTrainStartSpeed = 0.30f;  // 列車の初速 (マス/秒)
-constexpr float kTrainAccel      = 0.006f; // 列車の加速 (マス/秒 毎秒)
-constexpr float kTrainMaxSpeed   = 0.85f;  // 列車の最高速
+constexpr float kTrainMaxSpeed   = 0.85f;  // 列車の最高速 (難易度「ふつう」の時。ほかの難易度は初速の差だけずれる)
 constexpr float kWagonSpacing    = 1.1f;   // 車両どうしの間隔 (線路上のマス数)
 constexpr int   kWoodPerTrack    = 1;      // 線路1本に必要な木
 constexpr int   kIronPerTrack    = 1;      // 線路1本に必要な鉄
@@ -451,6 +489,7 @@ constexpr bool kDefaultFullscreen = false;
 constexpr bool kDefaultVsync      = true;
 constexpr bool kDefaultShowFps    = false;
 constexpr int  kDefaultLanguage   = 1;        // 0 = English, 1 = 日本語
+constexpr int  kDefaultDifficulty = 1;        // 0 = イージー, 1 = ノーマル, 2 = ハード, 3 = カスタム
 constexpr int  kDefaultMasterVolume = 8;      // 0..audio::kVolumeSteps
 constexpr int  kDefaultMusicVolume  = 6;
 constexpr int  kDefaultSfxVolume    = 8;
@@ -529,8 +568,14 @@ constexpr float kResultLine2Y = 350, kResultLine2Px = 5;   // ボルト
 constexpr float kResultLine3Y = 410, kResultLine3Px = 6;   // スコア
 constexpr float kResultLine4Y = 470, kResultLine4Px = 4;   // 人数
 constexpr float kResultPromptY = 540, kResultPromptPx = 4;
+// チュートリアルの案内パネル (HUD の下。半透明の背景に、ステップ番号と、今やること)
+constexpr float kTutorialPanelY = 250, kTutorialPanelH = 96;
+constexpr float kTutorialLabelY = 258, kTutorialLabelPx = 4;
+constexpr float kTutorialTextY  = 302, kTutorialTextPx  = 4;
+constexpr Rgba  kTutorialDim    = { 0.00f, 0.00f, 0.00f, 0.55f };
 // メニュー (タイトル / ポーズ)
-constexpr float kMenuTopY = 380, kMenuStep = 64, kMenuPx = 5;       // タイトルのメニュー
+constexpr int kMaxMenuItems = 8;                                    // 縦に並べるメニューの最大項目数
+constexpr float kMenuTopY = 332, kMenuStep = 54, kMenuPx = 5;       // タイトルのメニュー
 constexpr float kPauseTitleY = 130, kPauseTitlePx = 12;             // 「PAUSED」
 constexpr float kPauseMenuTopY = 290;                               // ポーズのメニュー (間隔・大きさは kMenuStep / kMenuPx)
 constexpr float kPauseHintY = 600, kHintPx = 3;                     // 操作ヒント
@@ -551,9 +596,17 @@ constexpr float kKeyRowTopY = 210, kKeyRowStep = 46, kKeyTextPx = 4;
 constexpr float kKeyPanelWidth = 760, kKeyValueOffset = 400;        // 項目を並べる幅 / 左端からキー名までの距離
 constexpr float kKeyMessageY = 590, kKeyHintY = 650;
 constexpr float kKeyMessageSeconds = 1.5f;                          // 「そのキーは使えません」を出しておく時間
+// カスタム難易度の編集画面 (行が多いので、カーソルに合わせてスクロールする一覧)
+constexpr float kCustomTitleY = 36, kCustomTitlePx = 8;
+constexpr float kCustomSectionY = 112, kCustomSectionPx = 4;        // 今いる区分の見出し (基本設定 / 初期強化)
+constexpr float kCustomTopY = 160, kCustomRowStep = 36, kCustomTextPx = 3;
+constexpr int   kCustomVisibleRows = 12;                            // 一度に見える行数
+constexpr float kCustomPanelWidth = 900;
+constexpr float kCustomValueOffset = 520;                           // 左端から値の列までの距離
+constexpr float kCustomHintY = 640, kCustomCountY = 112;
 // 設定画面
 constexpr float kSettingsTitleY = 60, kSettingsTitlePx = 10;
-constexpr float kSettingsTopY = 160, kSettingsRowStep = 46, kSettingsTextPx = 4;
+constexpr float kSettingsTopY = 150, kSettingsRowStep = 40, kSettingsTextPx = 4;
 constexpr float kSettingsPanelWidth = 820;                          // 項目を並べる幅 (画面中央に置く)
 constexpr float kSettingsValueOffset = 520;                         // 左端から値の列までの距離
 constexpr float kVolumeCellW = 24, kVolumeCellH = 26, kVolumeCellGap = 6;   // 音量バーの1マス

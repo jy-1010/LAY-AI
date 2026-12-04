@@ -19,6 +19,50 @@ X(TitleHint1,    L"KEYS AND PAD BUTTONS CAN BE CHANGED IN SETTINGS > KEY CONFIG"
 X(TitleHint2,    L"UP TO 4 PLAYERS    THE DEVICE YOU START WITH BECOMES 1P",
                  L"最大4人まで    スタートに使った入力が1Pになります")
 
+// ---- 難易度 ----
+X(RowDifficulty, L"DIFFICULTY", L"難易度")
+X(DiffEasy,      L"EASY",       L"イージー")
+X(DiffNormal,    L"NORMAL",     L"ノーマル")
+X(DiffHard,      L"HARD",       L"ハード")
+X(DiffCustom,    L"CUSTOM",     L"カスタム")
+X(RowCustom,     L"CUSTOM DIFFICULTY", L"カスタム難易度の設定")
+
+// ---- カスタム難易度の編集 ----
+X(CustomTitle,   L"CUSTOM DIFFICULTY", L"カスタム難易度")
+X(CustomSectionParams,   L"SETTINGS",           L"基本設定")
+X(CustomSectionUpgrades, L"STARTING UPGRADES",  L"初期強化 (ゲーム開始時に持っている強化)")
+X(CustomStartSpeed, L"TRAIN START SPEED",   L"列車の初速")
+X(CustomAccel,      L"TRAIN ACCELERATION",  L"列車の加速度")
+X(CustomStageStep,  L"SPEED UP PER CLEAR",  L"クリアごとの速度増加")
+X(CustomBolts,      L"BOLTS ON THE MAP",    L"マップのボルトの数")
+X(CustomObstacles,  L"OBSTACLES",           L"障害物の多さ")
+X(CustomValueSpeed,   L"%.2f",    L"%.2f マス/秒")                      // double
+X(CustomValueAccel,   L"%.3f",    L"%.3f マス/秒2")                     // double
+X(CustomValueCount,   L"%d",      L"%d個")                              // int
+X(CustomValuePercent, L"%d%%",    L"%d%%")                              // int
+X(CustomLevel,        L"LV %d/%d", L"Lv %d/%d")                         // int レベル, 最大レベル
+X(CustomRowCount,     L"%d / %d", L"%d / %d")                           // int 今の行, 全行数
+X(CustomHint, L"UP / DOWN: SELECT    LEFT / RIGHT: CHANGE    ESC / B: BACK",
+              L"上下: 選択    左右: 値を変更    Esc / B: 戻る")
+X(TitleTutorial, L"TUTORIAL",   L"チュートリアル")
+
+// ---- チュートリアル ----
+X(TutorialLabel, L"TUTORIAL %d/%d", L"チュートリアル %d/%d")              // int ステップ番号, 全ステップ数
+X(TutStep0,  L"WALK AROUND WITH THE MOVE KEYS OR STICK",          L"移動キーかスティックで 歩き回ってみよう")
+X(TutStep1,  L"FACE A TREE, PRESS ACTION: PICK UP WOOD",          L"木の方を向いて アクションボタンで 木を拾おう")
+X(TutStep2,  L"FACE THE CARGO WAGON (BROWN), PRESS ACTION: DEPOSIT", L"茶色の貨物車両に向かって アクションで 預けよう")
+X(TutStep3,  L"FACE A ROCK, PRESS ACTION: GET IRON",              L"岩の方を向いて アクションボタンで 鉄を拾おう")
+X(TutStep4,  L"DEPOSIT THE IRON IN THE CARGO WAGON TOO",          L"鉄も 貨物車両に預けよう")
+X(TutStep5,  L"THE CRAFTER WAGON MAKES A TRACK. WAIT A MOMENT",   L"レール作成車両が 木と鉄から線路を作ります。少し待とう")
+X(TutStep6,  L"FACE THE CRAFTER WAGON (TEAL), PRESS ACTION: TAKE", L"青緑のレール作成車両に向かって アクションで 取り出そう (手は空に)")
+X(TutStep7,  L"FACE THE TILE AFTER THE TRACK END, PRESS PLACE",   L"線路の先端の隣のマスを向いて 設置ボタンで 線路を置こう")
+X(TutStep8,  L"PICK UP WOOD AGAIN FOR A BRIDGE",                  L"橋を架けるために もう一度 木を拾おう")
+X(TutStep9,  L"FACE THE WATER, PRESS PLACE: BUILD A BRIDGE",      L"水の方を向いて 設置ボタンで 橋を架けよう (木が必要)")
+X(TutStep10, L"PICK UP ANYTHING, THEN PRESS DROP",                L"何か拾ってから 置くボタンで 地面に置いてみよう")
+X(TutStep11, L"PICK IT UP AGAIN (WALK NEAR = AUTO PICKUP)",       L"もう一度拾おう (同じ物を持って近づくと 自動で拾えます)")
+X(TutStep12, L"OPEN THE PAUSE MENU WITH ESC / START",             L"Esc / Start で ポーズメニューを開こう")
+X(TutStep13, L"TUTORIAL COMPLETE! PAUSE > QUIT TO TITLE",         L"チュートリアル完了! ポーズ > タイトルへ戻る で終わります")
+
 // ---- ポーズ ----
 X(PauseTitle,  L"PAUSED",              L"ポーズ")
 X(PauseResume, L"RESUME",              L"再開")
@@ -101,7 +145,7 @@ X(ResultTracks,  L"TRACKS LAID: %d",       L"敷いた線路: %d")          // i
 X(ResultDistance, L"DISTANCE: %d / %d",    L"到達距離: %d / %d")       // int 長さ, マップの幅
 X(ResultBolts,   L"BOLTS: %d",             L"ボルト: %d")              // int
 X(ResultScore,   L"SCORE: %d",             L"スコア: %d")              // int
-X(ResultStagePlayers, L"STAGE: %d  PLAYERS: %d", L"ステージ: %d  人数: %d")   // int, int
+X(ResultStagePlayers, L"STAGE: %d  PLAYERS: %d  %ls", L"ステージ: %d  人数: %d  難易度: %ls")   // int, int, wchar_t* 難易度の名前
 X(ResultPromptClear, L"ENTER / A: UPGRADE SHOP      T / BACK: TITLE",
                      L"決定: 強化ショップへ      T / Back: タイトルへ")
 X(ResultPromptOver,  L"ENTER / A: TITLE      R / Y: RETRY",

@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include <string>
+#include <vector>
 #include "Renderer.h"
 #include "Game.h"
 #include "Input.h"
@@ -26,10 +27,10 @@ public:
     const std::wstring& LastError() const { return err_; }
 
 private:
-    enum class Scene { Title, Settings, KeyConfig, Playing, Paused, Clear, Shop, GameOver };
+    enum class Scene { Title, Settings, KeyConfig, CustomDifficulty, Playing, Paused, Clear, Shop, GameOver };
     enum class Fade  { None, Out, In };         // Out = 暗転中, In = 明転中
     // Playing の始め方: 最初から / 次のステージ / 今のステージをやり直す
-    enum class StartMode { New, Next, Retry };
+    enum class StartMode { New, Next, Retry, Tutorial };   // Tutorial = チュートリアルの専用ステージ
 
     // ---- 遷移 ----
     void Request(Scene next, StartMode mode = StartMode::New, const MenuInput* mi = nullptr);   // 暗転つきの遷移を要求
@@ -53,7 +54,13 @@ private:
     void UpdateKeyConfig(float dt, bool canInput);   // キーコンフィグ (キー入力待ちを含む)
     void CloseKeyConfig();                      // 設定を保存して設定画面へ戻る
     void MoveCursor(const MenuInput& mi, int count);   // 上下でカーソルを動かす (端はループ)
-    void PlayGameEvents();                      // ゲーム内の出来事を効果音にする
+    std::vector<GameEvent> PlayGameEvents();    // ゲーム内の出来事を効果音にして、その出来事の一覧を返す
+    void UpdateCustom(const MenuInput& mi);     // カスタム難易度の編集
+    void OpenCustom(Scene from);                // カスタム難易度の編集画面を開く (閉じたら from に戻る)
+    void CloseCustom();                         // 設定を保存して元の画面へ戻る
+    void ApplyDifficulty();                     // 選んだ難易度 (カスタムの数値と初期強化を含む) を Game に渡す
+    void StartTutorialProgress();               // チュートリアルの進行を最初に戻す
+    void AdvanceTutorial(const std::vector<GameEvent>& events, bool pauseRequested);   // 出来事から 手順の達成を判定する
 
     // ---- 設定の反映 ----
     void ApplySettings();                       // フルスクリーン / 垂直同期 / 音量 を反映
@@ -66,6 +73,9 @@ private:
     void DrawSettingsUi();
     void DrawResultUi(bool clear);
     void DrawShopUi();
+    void DrawCustomUi();
+    void DrawTutorialPanel();
+    void DrawMenuTexts(const wchar_t* const* texts, int count, float topY);   // 文字列そのものを並べるメニュー
     void DrawKeyConfigUi();
     void DrawMenu(const Str* items, int count, float topY);       // 縦に並べたメニュー (項目は文字列の ID)
     void DrawVolumeBar(float x, float y, int value, bool selected);
@@ -105,6 +115,14 @@ private:
 
     // 強化ショップ
     int   shopPage_ = 0;                        // 0 = プレイヤー, 1 = 車両強化, 2 = 車両追加
+
+    // カスタム難易度の編集 / チュートリアル
+    Scene customReturn_ = Scene::Title;         // 編集画面を閉じた後に戻る画面
+    bool  tutorial_ = false;                    // チュートリアル中か
+    int   tutorialStep_ = 0;                    // 今の手順 (0 始まり)
+    float tutorialMoveDist_ = 0.0f;             // 「歩いてみよう」の移動距離の合計
+    float tutorialLastX_ = 0.0f, tutorialLastZ_ = 0.0f;
+    bool  tutorialHasLast_ = false;
 
     // キーコンフィグ
     int   keyPage_ = 0;                         // 0 = キーボード1, 1 = キーボード2, 2 = パッド

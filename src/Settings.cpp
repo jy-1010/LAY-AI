@@ -1,6 +1,7 @@
 ﻿#include "Settings.h"
 #include <windows.h>
 #include <algorithm>
+#include <cstring>
 #include <cwchar>
 
 namespace {
@@ -12,6 +13,17 @@ const wchar_t* const kKeyFullscreen  = L"Fullscreen";
 const wchar_t* const kKeyVsync       = L"VSync";
 const wchar_t* const kKeyShowFps     = L"ShowFps";
 const wchar_t* const kKeyLanguage    = L"Language";
+const wchar_t* const kKeyDifficulty  = L"Difficulty";
+const wchar_t* const kSectionCustom  = L"Custom";
+const wchar_t* const kKeyStartSpeed  = L"StartSpeedMilli";    // 小数は整数 (1000倍など) にして保存する
+const wchar_t* const kKeyAccel       = L"AccelMilli";
+const wchar_t* const kKeyStageStep   = L"StageStepMilli";
+const wchar_t* const kKeyBolts       = L"Bolts";
+const wchar_t* const kKeyObstacle    = L"ObstaclePercent";
+const wchar_t* const kKeyUpgradeFmt  = L"Upgrade%d";
+constexpr float kMilli = 1000.0f;                              // 小数 → 整数の倍率
+constexpr float kPercentScale = 100.0f;
+constexpr size_t kKeyNameChars = 24;
 const wchar_t* const kKeyMaster      = L"MasterVolume";
 const wchar_t* const kKeyMusic       = L"MusicVolume";
 const wchar_t* const kKeySfx         = L"SfxVolume";
@@ -42,9 +54,12 @@ constexpr int kPadFirstAction = (int)KeyAction::Action;      // パッドで変�
 
 void Settings::ResetToDefaults()
 {
-    const KeyBindings keepKeys = keys;      // キー配置はそのまま残す
+    const Settings keep = *this;            // キー配置と難易度 (カスタムを含む) はそのまま残す
     *this = Settings();
-    keys = keepKeys;
+    keys = keep.keys;
+    difficulty = keep.difficulty;
+    custom = keep.custom;
+    memcpy(customUpgrades, keep.customUpgrades, sizeof(customUpgrades));
 }
 
 void Settings::Load(const std::wstring& path)
@@ -55,6 +70,20 @@ void Settings::Load(const std::wstring& path)
     {
         const int lang = ReadInt(path, kSectionDisplay, kKeyLanguage, (int)language);
         if (lang >= 0 && lang < (int)Language::Count) language = (Language)lang;
+    }
+    difficulty = std::min(std::max(ReadInt(path, kSectionDisplay, kKeyDifficulty, difficulty), 0), cfg::kDifficultyCount - 1);
+
+    // カスタム難易度 (範囲外の値は、範囲に収める)
+    auto clampF = [](float v, const cfg::FloatRange& r) { return std::min(std::max(v, r.min), r.max); };
+    custom.trainStartSpeed = clampF((float)ReadInt(path, kSectionCustom, kKeyStartSpeed, (int)(custom.trainStartSpeed * kMilli + cfg::kHalf)) / kMilli, cfg::kCustomStartSpeed);
+    custom.trainAccel      = clampF((float)ReadInt(path, kSectionCustom, kKeyAccel,      (int)(custom.trainAccel * kMilli + cfg::kHalf)) / kMilli, cfg::kCustomAccel);
+    custom.stageSpeedStep  = clampF((float)ReadInt(path, kSectionCustom, kKeyStageStep,  (int)(custom.stageSpeedStep * kMilli + cfg::kHalf)) / kMilli, cfg::kCustomStageStep);
+    custom.boltCount       = std::min(std::max(ReadInt(path, kSectionCustom, kKeyBolts, custom.boltCount), cfg::kCustomBoltMin), cfg::kCustomBoltMax);
+    custom.obstacleScale   = clampF((float)ReadInt(path, kSectionCustom, kKeyObstacle, (int)(custom.obstacleScale * kPercentScale + cfg::kHalf)) / kPercentScale, cfg::kCustomObstacle);
+    for (int i = 0; i < kUpgradeCount; ++i) {
+        wchar_t name[kKeyNameChars];
+        swprintf_s(name, kKeyUpgradeFmt, i);
+        customUpgrades[i] = std::min(std::max(ReadInt(path, kSectionCustom, name, customUpgrades[i]), 0), kUpgradeInfo[i].maxLevel);
     }
     masterVolume = ClampVolume(ReadInt(path, kSectionAudio, kKeyMaster, masterVolume));
     musicVolume  = ClampVolume(ReadInt(path, kSectionAudio, kKeyMusic,  musicVolume));
@@ -78,6 +107,17 @@ void Settings::Save(const std::wstring& path) const
     WriteInt(path, kSectionDisplay, kKeyVsync,      vsync ? 1 : 0);
     WriteInt(path, kSectionDisplay, kKeyShowFps,    showFps ? 1 : 0);
     WriteInt(path, kSectionDisplay, kKeyLanguage,   (int)language);
+    WriteInt(path, kSectionDisplay, kKeyDifficulty, difficulty);
+    WriteInt(path, kSectionCustom, kKeyStartSpeed, (int)(custom.trainStartSpeed * kMilli + cfg::kHalf));
+    WriteInt(path, kSectionCustom, kKeyAccel,      (int)(custom.trainAccel * kMilli + cfg::kHalf));
+    WriteInt(path, kSectionCustom, kKeyStageStep,  (int)(custom.stageSpeedStep * kMilli + cfg::kHalf));
+    WriteInt(path, kSectionCustom, kKeyBolts,      custom.boltCount);
+    WriteInt(path, kSectionCustom, kKeyObstacle,   (int)(custom.obstacleScale * kPercentScale + cfg::kHalf));
+    for (int i = 0; i < kUpgradeCount; ++i) {
+        wchar_t name[kKeyNameChars];
+        swprintf_s(name, kKeyUpgradeFmt, i);
+        WriteInt(path, kSectionCustom, name, customUpgrades[i]);
+    }
     WriteInt(path, kSectionAudio, kKeyMaster, masterVolume);
     WriteInt(path, kSectionAudio, kKeyMusic,  musicVolume);
     WriteInt(path, kSectionAudio, kKeySfx,    sfxVolume);
