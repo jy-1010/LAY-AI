@@ -54,7 +54,7 @@ constexpr float kVerticalNormalThreshold = 0.5f;   // 法線の y 成分がこ�
 // ============================ ステージ =======================================
 constexpr int kMapW       = 60;            // マップの幅 (マス)。x = 0 .. kMapW-1
 constexpr int kMapH       = 15;            // マップの奥行き (マス)。z = 0 .. kMapH-1
-constexpr int kMaxPlayers = 4;             // 同時プレイ人数の上限
+constexpr int kMaxPlayers = 6;             // 同時プレイ人数の上限 (キーボード2 + XInput パッド4)
 constexpr int kMaxPads    = 4;             // XInput パッドの最大接続数
 constexpr int kRailRow    = kMapH / 2;     // 線路が走る行 (z)
 constexpr int kGateHalfRows = 1;           // ゴール駅の入口 = kRailRow ± この値 (3マス幅)
@@ -64,7 +64,7 @@ constexpr int kResourceMinX = kSafeMaxX + 1;   // 木・岩・水・ボルトを
 constexpr int kResourceMaxX = kGoalColumn - 1; //                                     ゴール列の手前まで)
 constexpr int kInitialRailLength = 9;      // 最初から敷いてある線路の長さ (x = 0 .. 8)
 constexpr float kInitialTrainPos = 2.0f;   // 列車の初期位置 (線路上のマス番号)
-constexpr int kInitialTracks     = 4;      // 各ステージの開始時に、レール作成車両に入っている線路の数
+constexpr int kInitialTracks     = 5;      // 各ステージの開始時に、レール作成車両に入っている線路の数
 
 // 資源の配置 (確率は % )
 constexpr int kPercent    = 100;           // 百分率の分母
@@ -202,14 +202,22 @@ constexpr int   kRockChips = 12;                             // 岩のかけら
 constexpr float kRockChipY = 0.4f;
 constexpr int   kBoulderChips = 20;                          // 壊れない岩 (ダイナマイトで爆破)
 constexpr float kBoulderSize = 1.5f, kBoulderSpeed = 1.25f;  // かけらの大きさ / 勢いの倍率
-// 橋
-constexpr int   kPlankChips = 8;              // 橋の板のかけら
-constexpr int   kSplashDrops = 16;            // 水しぶき
-constexpr float kSplashUp = 5.2f, kSplashSide = 1.5f, kSplashLife = 0.8f, kDropSize = 0.10f;
-constexpr float kRingLife = 0.55f, kRingStart = 0.4f, kRingEnd = 2.1f;      // 波紋 (広がる円盤)
+// 橋: 水しぶき = 周りに広がる「王冠」の水滴 + 真上に上がる水柱 + 2重の波紋。板のかけらは少しだけ
+constexpr int   kPlankChips = 4;              // 橋の板のかけら
+constexpr int   kCrownDrops = 20;             // 王冠状に広がる水滴の数
+constexpr float kCrownSide = 2.4f, kCrownUp = 3.6f, kCrownLife = 0.60f;     // 横に広がる速さ / 上向きの初速 / 消えるまで
+constexpr int   kColumnDrops = 6;             // 真上に上がる水柱の水滴の数
+constexpr float kColumnUp = 6.5f, kColumnSide = 0.5f, kColumnLife = 0.85f;
+constexpr float kDropSize = 0.09f;            // 水滴の大きさ
+constexpr float kStreakStretch = 0.22f, kStreakMax = 1.8f;    // 水滴は速いほど縦に伸びる (速さ × この値、最大この倍)
+constexpr float kStreakWidth = 0.7f;          // 伸びた水滴の幅の割合
+constexpr int   kRingCount = 2;               // 波紋の数
+constexpr float kRingDelay = 0.18f;           // 2つ目以降の波紋が出る遅れ (秒)
+constexpr float kRingLife = 0.60f, kRingStart = 0.4f, kRingEnd = 2.3f;      // 波紋 (広がる円盤)
 constexpr float kRingHeight = 0.07f, kRingY = 0.14f;
 constexpr Rgb   kWaterDropColor = { 0.65f, 0.88f, 1.00f };
 constexpr Rgb   kRingColor      = { 0.75f, 0.93f, 1.00f };
+constexpr Rgb   kFoamColor      = { 0.94f, 0.98f, 1.00f };   // しぶきの白い泡
 }
 
 // ============================ ゲームバランス =================================
@@ -229,11 +237,13 @@ constexpr float kHarvestRadius        = 1.15f; // その点から この距離�
 constexpr float kCpuActionInterval = 0.45f;    // 1回動作してから 次に動作するまでの間隔 (秒)
 constexpr float kCpuArriveDist     = 0.20f;    // 目的のマスの中心から この距離以内なら 着いたとみなす
 constexpr float kCpuAvoidRadius    = 0.30f;    // CPU は 列車の車両にこの距離まで近づくマスを通らない (列車に押されないように)
-constexpr float kCpuBlastRange     = 24.0f;    // 爆破する壊れない岩は、線路の先端からこの距離以内 (マス) のものだけ
 constexpr int   kMaxCpuPlayers     = 3;        // 設定で決められる CPU の数
-constexpr int   kCpuRoleKinds      = 4;        // CPU の役割の種類 (なし / 採掘 / レール敷設 / 爆破。Game.h の CpuRole と同じ数)
-constexpr int   kCpuClearCost      = 3;        // CPU が線路の道筋を選ぶ時、木・岩・水を片付ける手間 (マス数に換算)
-constexpr int   kCpuBlastCost      = 8;        //                           壊れない岩を爆破する手間
+constexpr int   kCpuRoleKinds      = 2;        // CPU の役割の種類 (なし / 作業。Game.h の CpuRole と同じ数)
+constexpr int   kCpuForwardWeight  = 2;        // CPU が線路の道筋を選ぶ時: ゴールまでの距離のうち、前 (x 方向) の距離をこの倍数で見る (迂回した後も前に進むため)
+constexpr int   kCpuClearCost      = 6;        //                           木・岩を片付ける手間 (距離に換算)
+constexpr int   kCpuBridgeCost     = 2;        //                           水に橋を架ける手間 (迂回より小さいので、水が前にあれば橋を架ける)
+constexpr int   kCpuHardRockCost   = 40;       //                           壊れない岩 (CPU は壊せないので、ほぼ選ばない)
+constexpr float kCpuViewMargin     = 0.0f;     // CPU はカメラに映る範囲 (カメラ中心 ± kCamRange) の内側の仕事だけをする。範囲の縁から内側にこの距離
 
 // 地面の物の自動回収 (持っている物と同じ種類が近くに落ちていれば、通りがかりに勝手に拾う)
 constexpr float kAutoPickupRadius   = 0.9f;   // この距離以内に入ると拾う (プレイヤーの中心 → 山の中心)
@@ -269,8 +279,8 @@ constexpr int   kTrackCapacityStep = 2;      // 列車: 線路の積載量 +2 / 
 constexpr int   kCargoCapacityStep = 10;     // 列車: 貨物の積載量 +10 / レベル (木・鉄それぞれ)
 constexpr float kBrakeStep         = 0.08f;  // 列車: 速度 -8% / レベル
 constexpr float kBrakeMinFactor    = 0.5f;   // 列車: ブレーキでも これ以下には遅くならない
-constexpr float kCollectorRangeStep = 0.5f;  // 自動回収車両: 回収範囲 +0.5マス / レベル
-constexpr float kMinerRangeStep     = 0.5f;  // 周囲採掘車両: 採掘範囲 +0.5マス / レベル
+constexpr float kCollectorRangeStep = 1.0f;  // 自動回収車両: 回収範囲 +1マス / レベル
+constexpr float kMinerRangeStep     = 1.0f;  // 周囲採掘車両: 採掘範囲 +1マス / レベル
 constexpr float kDynamiteSpeedStep  = 0.25f; // ダイナマイト作成車両: 作る速さ +25% / レベル
 constexpr int   kDynamiteCountStep  = 1;     // ダイナマイト作成車両: 1回に作れる数 +1 / レベル (積載量も増える)
 constexpr int   kDynamiteCapacityStep = 2;   //                       積載量 +2 / レベル
@@ -278,10 +288,11 @@ constexpr int   kBlastRadiusStep    = 1;     // ダイナマイト作成車両: 
 }
 
 // プレイヤーの出現位置 (参加順)
-inline constexpr Vec2f kSpawn[kMaxPlayers] = { {8, 5}, {7, 5}, {8, 4}, {7, 4} };
+inline constexpr Vec2f kSpawn[kMaxPlayers] = { {8, 5}, {7, 5}, {8, 4}, {7, 4}, {8, 6}, {7, 6} };   // スタート地帯 (x <= kSafeMaxX) の中
 // プレイヤーの色 (青・赤・緑・黄)
 inline constexpr Rgb kPlayerColors[kMaxPlayers] = {
-    { 0.20f, 0.45f, 0.90f }, { 0.90f, 0.30f, 0.30f }, { 0.30f, 0.80f, 0.35f }, { 0.95f, 0.80f, 0.20f },
+    { 0.20f, 0.45f, 0.90f }, { 0.90f, 0.30f, 0.30f }, { 0.30f, 0.80f, 0.35f }, { 0.95f, 0.80f, 0.20f },   // 青 / 赤 / 緑 / 黄
+    { 0.65f, 0.40f, 0.90f }, { 0.95f, 0.55f, 0.15f },                                                     // 紫 / 橙
 };
 
 // ============================ カメラ =========================================
@@ -618,9 +629,9 @@ constexpr float kResultLine3Y = 410, kResultLine3Px = 6;   // スコア
 constexpr float kResultLine4Y = 470, kResultLine4Px = 4;   // 人数
 constexpr float kResultPromptY = 540, kResultPromptPx = 4;
 // チュートリアルの案内パネル (HUD の下。半透明の背景に、ステップ番号と、今やること)
-constexpr float kTutorialPanelY = 250, kTutorialPanelH = 96;
-constexpr float kTutorialLabelY = 258, kTutorialLabelPx = 4;
-constexpr float kTutorialTextY  = 302, kTutorialTextPx  = 4;
+constexpr float kTutorialPanelY = 292, kTutorialPanelH = 96;
+constexpr float kTutorialLabelY = 300, kTutorialLabelPx = 4;
+constexpr float kTutorialTextY  = 344, kTutorialTextPx  = 4;
 constexpr Rgba  kTutorialDim    = { 0.00f, 0.00f, 0.00f, 0.55f };
 // メニュー (タイトル / ポーズ)
 constexpr int kMaxMenuItems = 8;                                    // 縦に並べるメニューの最大項目数

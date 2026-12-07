@@ -33,7 +33,7 @@ enum SettingsRow { kRowFullscreen, kRowVsync, kRowShowFps, kRowLanguage, kRowDif
 static_assert(kRowCpu3 - kRowCpu1 + 1 == cfg::kMaxCpuPlayers, "CPU の行の数が合っていない");
 
 // CPU の役割の名前 (CpuRole の並び)
-const Str kCpuRoleNames[cfg::kCpuRoleKinds] = { Str::CpuNone, Str::CpuMiner, Str::CpuLayer, Str::CpuBlaster };
+const Str kCpuRoleNames[cfg::kCpuRoleKinds] = { Str::CpuNone, Str::CpuWorker };
 static_assert(sizeof(kRowLabels) / sizeof(kRowLabels[0]) == kRowCount, "設定の項目数が合っていない");
 
 // 難易度の名前 (cfg::kDifficulty の並び + カスタム)
@@ -997,7 +997,7 @@ void App::DrawPlayingUi()
 
     // レール作成車両の線路 / 線路の長さ / 列車 / ボルト (ショップで使える数)
     swprintf_s(buf, Tr(Str::HudLine2),
-               game_.Tracks(), game_.CrafterCapacity(), game_.PathLength(), Game::W, game_.TrainSpeed(), game_.TrainBolts());
+               game_.Tracks(), game_.CrafterCapacity(), game_.PathLength(), game_.TrainSpeed(), game_.TrainBolts(), game_.PlayerBolts());
     ui_.Text(r_, buf, ui::kHudX, ui::kHudLine2Y, ui::kHudLine2Px, ToColor(ui::kColorGray));
 
     // 列車の状態: 減速中 (ブレーキ結晶 / 橋) とダイナマイトの本数
@@ -1047,10 +1047,11 @@ void App::DrawPlayingUi()
 
         if (held.item == Item::None) swprintf_s(buf, L"%ls", Tr(itemName));
         else                         swprintf_s(buf, Tr(Str::HudHeld), Tr(itemName), held.count, game_.CarryMax(i));
-        wchar_t extra[kTextBufferSize];                                     // 人はそのプレイヤーのボルト、CPU は役割
-        if (game_.PlayerIsCpu(i)) swprintf_s(extra, L"  %ls", Tr(kCpuRoleNames[(int)game_.PlayerRole(i)]));
-        else                      swprintf_s(extra, Tr(Str::HudPlayerBolt), game_.PlayerBolts(i));
-        wcscat_s(buf, extra);
+        if (game_.PlayerIsCpu(i)) {                                         // CPU は役割も出す
+            wchar_t extra[kTextBufferSize];
+            swprintf_s(extra, L"  %ls", Tr(kCpuRoleNames[(int)game_.PlayerRole(i)]));
+            wcscat_s(buf, extra);
+        }
         ui_.Text(r_, buf, x, rowY, ui::kHudPlayerPx,
                  ToColor(held.item == Item::None ? ui::kColorGray : ui::kColorWhite));
         rowY += ui::kHudPlayerStep;
@@ -1291,10 +1292,10 @@ void App::DrawShopUi()
 
     wchar_t buf[kTextBufferSize];
     // 今のページで使うボルト (プレイヤーのページ = そのプレイヤーのボルト / それ以外 = 列車用ボルト)
-    if (playerPage) swprintf_s(buf, Tr(Str::ShopBoltsPlayer), page.player + 1, game_.PlayerBolts(page.player));
+    if (playerPage) swprintf_s(buf, Tr(Str::ShopBoltsPlayer), game_.PlayerBolts());     // 全員で共有
     else            swprintf_s(buf, Tr(Str::ShopBoltsTrain), game_.TrainBolts());
     ui_.TextCenter(r_, buf, ui::kShopBoltsY, ui::kShopBoltsPx,
-                   ToColor(playerPage ? cfg::kPlayerColors[page.player] : ui::kColorGold));
+                   ToColor(playerPage ? ui::kColorGreen : ui::kColorGold));
 
     // ページのタブ (今のページだけ金色)
     wchar_t names[kMaxShopPages][kTextBufferSize];
@@ -1380,11 +1381,11 @@ void App::DrawResultUi(bool clear)
     } else {
         ui_.Rect(r_, 0, 0, ui_.Width(), ui_.Height(), ToColor(ui::kOverDim), ui::kZDim);
         ui_.TextCenter(r_, Tr(Str::ResultOver), ui::kResultTitleY, ui::kResultTitlePx, ToColor(ui::kColorRed));
-        swprintf_s(buf, Tr(Str::ResultDistance), game_.PathLength(), Game::W);
+        swprintf_s(buf, Tr(Str::ResultDistance), game_.PathLength());
         ui_.TextCenter(r_, buf, ui::kResultLine1Y, ui::kResultLine1Px, ToColor(ui::kColorWhite));
     }
 
-    swprintf_s(buf, Tr(Str::ResultBolts), game_.TrainBolts(), game_.PlayerBoltsTotal());
+    swprintf_s(buf, Tr(Str::ResultBolts), game_.TrainBolts(), game_.PlayerBolts());
     ui_.TextCenter(r_, buf, ui::kResultLine2Y, ui::kResultLine2Px, ToColor(ui::kColorGold));
     swprintf_s(buf, Tr(Str::ResultScore), game_.Score());
     ui_.TextCenter(r_, buf, ui::kResultLine3Y, ui::kResultLine3Px, ToColor(ui::kColorWhite));

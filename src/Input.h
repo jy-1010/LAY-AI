@@ -2,7 +2,7 @@
 #include "Game.h"
 #include "KeyBindings.h"
 
-// 入力の管理 (キーボード2人分 + XInputパッド最大4台)。
+// 入力の管理 (キーボード2人分 + XInputパッド最大4台 = 最大6人)。
 //   入力ソースごとに「参加」するとプレイヤー番号が割り当てられ、Game に AddPlayer する (参加した順が 1P, 2P …)。
 //   キーボードも固定ではなく、タイトルで決定した入力 (キーボード or パッド) が 1P になる。
 //
@@ -45,6 +45,7 @@ public:
 private:
     // 入力ソース: キーボード2種類 + パッド (cfg::kMaxPads 台)
     enum Source { KB1, KB2, PAD0, SourceCount = PAD0 + cfg::kMaxPads };
+    static_assert((int)SourceCount == cfg::kMaxPlayers, "入力の数 (キーボード2 + パッド) と最大参加人数が合っていない");
     enum Dir { DirUp, DirDown, DirLeft, DirRight, DirCount };
     static constexpr int kKeyCount = 256;       // 仮想キーコードの数 (エッジ検出用の配列の大きさ)
 
