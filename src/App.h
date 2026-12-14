@@ -44,7 +44,8 @@ private:
     void UpdateFade(float dt);
     void UpdateWindowSize();                    // ウィンドウのサイズ変化 (フルスクリーン切替を含む) に追従する
     void UpdateFps(float realDt);
-    void UpdateDemoCamera(float dt);            // タイトル背景のカメラ移動
+    void StartDemo();                           // タイトル背景のデモプレイを始める (CPU 6台)
+    void UpdateDemo(float dt);                  // タイトル背景のデモプレイを進める (終わったら次のデモ)
     void UpdateTitle(const MenuInput& mi);
     void UpdatePlaying(float dt, bool canInput);
     void UpdatePaused(const MenuInput& mi);
@@ -103,7 +104,9 @@ private:
     MenuInput pendingMenu_;                     // タイトルで決定した入力 (1P になるキーボード / パッド)
     bool  joinOnEnter_ = false;                 // 次のシーン開始時にプレイヤーを参加させるか
     float time_ = 0.0f;                         // シーン内経過時間 (点滅・バナー用)
-    float demoT_ = 0.0f;                        // タイトル背景のカメラ移動用の時計
+    bool  demoRunning_ = false;                 // タイトル背景のデモプレイ中か (設定画面などから戻った時は続ける)
+    float demoRestartTimer_ = 0.0f;             // デモが終わってから次を始めるまでの計時
+    bool  titleUiHidden_ = false;               // タイトルのメニューを消して、デモプレイを見やすくしている
     float resultTimer_ = 0.0f;                  // ゲーム終了 → 結果画面までの待ち時間
 
     // フルスクリーン切替の復元用 / FPS 計測

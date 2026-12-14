@@ -70,6 +70,9 @@ X(TutStep11, L"PICK IT UP AGAIN (WALK NEAR = AUTO PICKUP)",       L"もう一度
 X(TutStep12, L"OPEN THE PAUSE MENU WITH ESC / START",             L"Esc / Start で ポーズメニューを開こう")
 X(TutStep13, L"TUTORIAL COMPLETE! PAUSE > QUIT TO TITLE",         L"チュートリアル完了! ポーズ > タイトルへ戻る で終わります")
 
+X(TitleHintUi,   L"R / Y: HIDE / SHOW THE MENU (WATCH THE DEMO)",
+                 L"R / Y: メニューを消す・表示する (デモプレイを見る)")
+
 // ---- ポーズ ----
 X(PauseTitle,  L"PAUSED",              L"ポーズ")
 X(PauseResume, L"RESUME",              L"再開")

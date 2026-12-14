@@ -269,14 +269,10 @@ void App::Enter(Scene s)
 {
     switch (s) {
     case Scene::Title:
-        input_.ClearPlayers(game_);                     // プレイヤー全員を退出
-        game_.ClearCpus();
-        tutorial_ = false;
-        ApplyDifficulty();
-        game_.Reset((uint32_t)GetTickCount());          // 背景に見せるマップ
-        demoT_ = 0.0f;
+        if (!demoRunning_) StartDemo();                 // 背景は CPU 6台のデモプレイ (設定画面などから戻った時は続ける)
         break;
     case Scene::Playing:
+        demoRunning_ = false;                           // ゲームを始めたら、デモは終わり (タイトルに戻ったら また始める)
         switch (startMode_) {                           // 参加中のプレイヤーはどれでも維持される
         case StartMode::New:                                                            // ステージ1から
             tutorial_ = false;
@@ -368,15 +364,37 @@ void App::UpdateFade(float dt)
     }
 }
 
-// タイトル背景のマップを、スタート駅からゴール駅の方向へ往復スクロール
-void App::UpdateDemoCamera(float dt)
+// タイトル背景のデモプレイを始める: CPU 6台 (最大人数) が、決まった動きで線路を敷いていく。
+//   デモは「イージー」で行う (CPU だけでも進みやすい)。ゲームを始める時に、選んだ難易度で作り直される
+void App::StartDemo()
 {
-    demoT_ += dt;
-    const float minX = cfg::kCamMinX;
-    const float span      = ((float)Game::W - cfg::kCamEndMargin) - minX;   // 往路の長さ
-    const float roundTrip = span + span;                                    // 往復の長さ
-    const float t = fmodf(demoT_ * ui::kTitleScrollSpeed, roundTrip);       // 0..往復の長さ
-    game_.SetCameraX(minX + (t < span ? t : roundTrip - t));                // 後半は戻る
+    input_.ClearPlayers(game_);
+    game_.ClearCpus();
+    tutorial_ = false;
+    game_.SetDifficulty(0, settings_.custom, settings_.customUpgrades);
+    game_.Reset((uint32_t)GetTickCount());
+    for (int i = 0; i < Game::MaxPlayers; ++i) game_.AddCpu(CpuRole::Worker);
+    demoRestartTimer_ = 0.0f;
+    demoRunning_ = true;
+    titleUiHidden_ = false;
+}
+
+// デモプレイを進める。クリアしたら次のステージ、脱線したら最初から、を少し間を置いて繰り返す。デモの効果音は鳴らさない
+void App::UpdateDemo(float dt)
+{
+    if (!demoRunning_ || game_.HumanCount() > 0) return;
+    if (game_.GetState() == State::Playing) {
+        Input in[Game::MaxPlayers];                                  // CPU だけなので、入力は空
+        game_.Update(dt, in);
+        game_.TakeEvents();                                          // 出来事は捨てる (効果音を鳴らさない)
+        demoRestartTimer_ = 0.0f;
+        return;
+    }
+    demoRestartTimer_ += dt;
+    if (demoRestartTimer_ < ui::kDemoRestartDelay) return;
+    demoRestartTimer_ = 0.0f;
+    if (game_.GetState() == State::Clear) game_.NextStage((uint32_t)GetTickCount());
+    else                                  game_.Reset((uint32_t)GetTickCount());
 }
 
 void App::MoveCursor(const MenuInput& mi, int count)
@@ -396,23 +414,23 @@ void App::Update(float dt, float realDt)
 
     switch (scene_) {
     case Scene::Title: {
-        UpdateDemoCamera(dt);
+        UpdateDemo(dt);
         const MenuInput mi = input_.PollMenu(hwnd_, dt);   // 入力は毎フレーム読む (押した/離したの状態を保つため)
         if (canInput) UpdateTitle(mi);
         break;
     }
     case Scene::Settings: {
-        if (settingsReturn_ == Scene::Title) UpdateDemoCamera(dt);
+        if (settingsReturn_ == Scene::Title) UpdateDemo(dt);
         const MenuInput mi = input_.PollMenu(hwnd_, dt);
         if (canInput) UpdateSettings(mi);
         break;
     }
     case Scene::KeyConfig:
-        if (settingsReturn_ == Scene::Title) UpdateDemoCamera(dt);
+        if (settingsReturn_ == Scene::Title) UpdateDemo(dt);
         UpdateKeyConfig(dt, canInput);
         break;
     case Scene::CustomDifficulty: {
-        if (customReturn_ == Scene::Title) UpdateDemoCamera(dt);
+        if (customReturn_ == Scene::Title) UpdateDemo(dt);
         const MenuInput mi = input_.PollMenu(hwnd_, dt);
         if (canInput) UpdateCustom(mi);
         break;
@@ -441,6 +459,13 @@ void App::Update(float dt, float realDt)
 
 void App::UpdateTitle(const MenuInput& mi)
 {
+    if (mi.retry) {                                                              // R / Y: メニューを消す・表示する
+        titleUiHidden_ = !titleUiHidden_;
+        audio_.PlaySfx(Sfx::Select);
+        return;
+    }
+    if (titleUiHidden_) return;                                                  // 消している間は、選択を動かさない (決定も無視)
+
     MoveCursor(mi, kTitleItemCount);
 
     // 難易度の行: 左右で イージー → ノーマル → ハード → カスタム
@@ -938,6 +963,7 @@ void App::DrawMenu(const Str* items, int count, float topY)
 
 void App::DrawTitleUi()
 {
+    if (titleUiHidden_) return;                                                  // メニューを消している間は、デモプレイだけを見せる
     ui_.Rect(r_, 0, 0, ui_.Width(), ui_.Height(), ToColor(ui::kTitleDim), ui::kZDim);   // 背景を少し暗くする
 
     ui_.TextCenter(r_, "LAY", ui::kTitleLogoY, ui::kTitleLogoPx, ToColor(ui::kColorGold));    // ロゴは両言語とも同じ
@@ -957,6 +983,7 @@ void App::DrawTitleUi()
 
     ui_.TextCenter(r_, Tr(Str::TitleHint1), ui::kTitleHint1Y, ui::kTitleHintPx, ToColor(ui::kColorGray));
     ui_.TextCenter(r_, Tr(Str::TitleHint2), ui::kTitleHint2Y, ui::kTitleHintPx, ToColor(ui::kColorGray));
+    ui_.TextCenter(r_, Tr(Str::TitleHintUi), ui::kTitleHint3Y, ui::kTitleHintPx, ToColor(ui::kColorGray));
 }
 
 void App::DrawPlayingUi()

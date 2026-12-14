@@ -239,10 +239,18 @@ constexpr float kCpuArriveDist     = 0.20f;    // 目的のマスの中心から
 constexpr float kCpuAvoidRadius    = 0.30f;    // CPU は 列車の車両にこの距離まで近づくマスを通らない (列車に押されないように)
 constexpr int   kMaxCpuPlayers     = 3;        // 設定で決められる CPU の数
 constexpr int   kCpuRoleKinds      = 2;        // CPU の役割の種類 (なし / 作業。Game.h の CpuRole と同じ数)
-constexpr int   kCpuForwardWeight  = 2;        // CPU が線路の道筋を選ぶ時: ゴールまでの距離のうち、前 (x 方向) の距離をこの倍数で見る (迂回した後も前に進むため)
-constexpr int   kCpuClearCost      = 6;        //                           木・岩を片付ける手間 (距離に換算)
-constexpr int   kCpuBridgeCost     = 2;        //                           水に橋を架ける手間 (迂回より小さいので、水が前にあれば橋を架ける)
-constexpr int   kCpuHardRockCost   = 40;       //                           壊れない岩 (CPU は壊せないので、ほぼ選ばない)
+// CPU の線路の道筋: 線路の先端からゴールまでを、マスごとの手間 (1マス = 1 + 追加の手間) が最小になるように探す (ダイクストラ法)。
+//   行き止まりに入り込まないよう、ゴールまでの道全体を見て 次に置くマスを決める
+constexpr int   kCpuClearCost      = 6;        // 追加の手間: 木・岩を片付ける
+constexpr int   kCpuBridgeCost     = 2;        //             水に橋を架ける (迂回するより手間が小さければ、橋を架ける)
+constexpr int   kCpuHardRockCost   = 40;       //             壊れない岩 (CPU は壊せないので、ほぼ選ばない)
+// CPU が「継続できない」時の諦め方: 持っている物を落として、次の仕事を探す
+constexpr float kCpuGiveUpSeconds  = 1.5f;     // 仕事が見つからない / 動こうとしても進めない 状態が これだけ続いたら諦める
+constexpr float kCpuStuckSpeed     = 0.5f;     // 動こうとしているのに これより遅い (マス/秒) なら、進めていない
+constexpr float kCpuBanSeconds     = 8.0f;     // 諦めた仕事の相手 (木・岩・落とした物) を、しばらく避ける時間
+constexpr int   kCpuBanSlots       = 4;        // 避けておく相手の数
+constexpr float kCpuZoneBack       = 4.0f;     // CPU の仕事の範囲: 機関車の位置から後ろ (マス)
+constexpr float kCpuZoneAhead      = 8.0f;     //                    機関車の位置から前 (マス)。CPU が全員 前の端にいても、カメラに貨車 (預ける・線路を取る場所) が映り続けるように、カメラの幅 (22) よりずっと狭くする
 constexpr float kCpuViewMargin     = 0.0f;     // CPU はカメラに映る範囲 (カメラ中心 ± kCamRange) の内側の仕事だけをする。範囲の縁から内側にこの距離
 
 // 地面の物の自動回収 (持っている物と同じ種類が近くに落ちていれば、通りがかりに勝手に拾う)
@@ -601,12 +609,12 @@ constexpr float kOrthoNearZ = 0.0f;     // UI の正射影の手前/奥の z
 constexpr float kOrthoFarZ  = 1.0f;
 constexpr float kBlinkPeriod = 1.2f;       // 「PRESS ...」の点滅の周期
 constexpr float kBlinkOnTime = 0.8f;       // 周期のうち表示している時間
-constexpr float kTitleScrollSpeed = 3.0f;  // タイトル背景のスクロール速度 (マス/秒)
+constexpr float kDemoRestartDelay = 3.0f;    // タイトル背景のデモプレイが終わって (クリア / 脱線) から、次のデモを始めるまで (秒)
 
 // タイトル画面のレイアウト (y = 画面上端からのピクセル, px = 1ドットの大きさ)
 constexpr float kTitleLogoY = 130, kTitleLogoPx = 16;
 constexpr float kTitleSubY = 280, kTitleSubPx = 5;
-constexpr float kTitleHint1Y = 600, kTitleHint2Y = 635, kTitleHintPx = 3;
+constexpr float kTitleHint1Y = 596, kTitleHint2Y = 628, kTitleHint3Y = 660, kTitleHintPx = 3;
 // ゲーム中のHUD
 constexpr float kHudX = 20;
 constexpr float kHudLine1Y = 16, kHudLine1Px = 4;

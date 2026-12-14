@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <limits>
 #include <queue>
+#include <functional>
 
 using namespace DirectX;
 namespace vis  = cfg::vis;
@@ -1352,7 +1353,7 @@ void Game::Update(float dt, const Input in[MaxPlayers])
         Input cpuInput;
         if (p.cpu) {
             p.cpuTimer = std::max(0.0f, p.cpuTimer - dt);
-            cpuInput = ThinkCpu(i);
+            cpuInput = ThinkCpu(i, dt);
         }
         const Input& pin = p.cpu ? cpuInput : in[i];
         if (pin.faceX != 0 || pin.faceZ != 0) p.face = { pin.faceX, pin.faceZ };   // 向きだけを変える (CPU)
@@ -1837,27 +1838,35 @@ void Game::DrawExplosions(GamePainter& p) const
 }
 
 // ---------------------------------------------------------------------------
-// CPU プレイヤー (作業役): 状況を見て 採掘・線路の敷設・橋 を切り替える。どの動きも
+// CPU プレイヤー (作業役): 状況を見て 採掘・線路の敷設・橋・落とし物の回収 を切り替える。どの動きも
 //   「目的の場所まで歩く (幅優先探索) → 目的の物の方を向く → ボタンを押す」を、一定の間隔 (kCpuActionInterval) で繰り返す。
-//   CPU は カメラに映る範囲の中の仕事だけをする (複数の CPU が遠くの仕事を取り合って、カメラを引っ張り合わないように)
+//   ・カメラに映る範囲の中の仕事だけをする (複数の CPU が遠くの仕事を取り合って、カメラを引っ張り合わないように)
+//   ・仕事を続けられない状態 (仕事が見つからない / 進めない) が続いたら、持っている物を落として、次の仕事を探す
 // ---------------------------------------------------------------------------
 bool Game::WalkableCell(IVec2 c) const
 {
     return InBounds(c) && !Blocked((float)c.x, (float)c.z);
 }
 
-// カメラに映る範囲 (カメラ中心 ± kCamRange。プレイヤーが動ける範囲) の内側か
+// CPU が仕事をしてよい範囲の内側か。
+//   ・カメラに映る範囲 (カメラ中心 ± kCamRange。プレイヤーが動ける範囲) の内側
+//   ・かつ、機関車の位置から 後ろ kCpuZoneBack 〜 前 kCpuZoneAhead の内側
+//   後者があるので、CPU が遠くの木・岩を追いかけて カメラごと列車から離れていく (そして貨物車両に預けに戻れなくなる) ことがない
 bool Game::InCpuView(IVec2 c) const
 {
-    return fabsf((float)c.x - camX_) <= cfg::kCamRange - cfg::kCpuViewMargin;
+    float headX, headZ, headYaw;
+    TrainPoint(trainPos_, headX, headZ, headYaw);
+    const float x = (float)c.x;
+    return fabsf(x - camX_) <= cfg::kCamRange - cfg::kCpuViewMargin
+        && x >= headX - cfg::kCpuZoneBack && x <= headX + cfg::kCpuZoneAhead;
 }
 
 // 歩ける上下左右のマスをたどって、isGoal を満たす一番近いマスを探す (カメラに映る範囲の外は通らない・目的にしない)。
-// 見つかれば true。next には そこへ向かう最初の一歩のマス (すでに目的のマスにいる時は from 自身) を入れる
-bool Game::SearchWalk(IVec2 from, const std::function<bool(IVec2)>& isGoal, IVec2& next) const
+// 見つかれば true。next には そこへ向かう最初の一歩のマス (すでに目的のマスにいる時は from 自身)、goalOut には見つけたマスを入れる
+bool Game::SearchWalk(IVec2 from, const std::function<bool(IVec2)>& isGoal, IVec2& next, IVec2* goalOut) const
 {
     if (!InBounds(from)) return false;
-    if (isGoal(from) && InCpuView(from)) { next = from; return true; }
+    if (isGoal(from) && InCpuView(from)) { next = from; if (goalOut) *goalOut = from; return true; }
 
     CarBox cars[cfg::kMaxCars];                                      // 列車の車両が いるマスは通らない (正面から近づいて押されないように)
     const int carCount = GetCars(cars);
@@ -1883,6 +1892,7 @@ bool Game::SearchWalk(IVec2 from, const std::function<bool(IVec2)>& isGoal, IVec
                 int step = n.z * W + n.x;
                 while (parent[step / W][step % W] != start) step = parent[step / W][step % W];
                 next = { step % W, step / W };
+                if (goalOut) *goalOut = n;
                 return true;
             }
             open.push(n.z * W + n.x);
@@ -1891,12 +1901,30 @@ bool Game::SearchWalk(IVec2 from, const std::function<bool(IVec2)>& isGoal, IVec
     return false;                                                    // 行ける場所が無い (カメラの範囲の外にしか無い場合も)
 }
 
-Game::CpuGo Game::CpuGoAndFace(const Player& p, const std::function<bool(IVec2, IVec2&)>& isStand, Input& in) const
+// 諦めた仕事の相手 t を、しばらく避ける (一番古い記録を入れ替える)
+void Game::CpuBan(Player& p, IVec2 t)
+{
+    if (t.x < 0) return;
+    int slot = 0;
+    for (int k = 1; k < cfg::kCpuBanSlots; ++k) if (p.cpuBanTime[k] < p.cpuBanTime[slot]) slot = k;
+    p.cpuBan[slot] = t;
+    p.cpuBanTime[slot] = cfg::kCpuBanSeconds;
+}
+
+bool Game::CpuBanned(const Player& p, IVec2 t) const
+{
+    for (int k = 0; k < cfg::kCpuBanSlots; ++k)
+        if (p.cpuBanTime[k] > 0.0f && p.cpuBan[k].x == t.x && p.cpuBan[k].z == t.z) return true;
+    return false;
+}
+
+Game::CpuGo Game::CpuGoAndFace(Player& p, const std::function<bool(IVec2, IVec2&)>& isStand, Input& in) const
 {
     const IVec2 cur = CellOf(p.px, p.pz);
-    IVec2 step;
+    IVec2 step, goal;
     auto isGoal = [&](IVec2 c) { IVec2 t; return isStand(c, t); };
-    if (!SearchWalk(cur, isGoal, step)) return CpuGo::NoRoute;       // 立ち位置まで行けない
+    if (!SearchWalk(cur, isGoal, step, &goal)) return CpuGo::NoRoute;       // 立ち位置まで行けない
+    { IVec2 t; if (isStand(goal, t)) p.cpuLastTarget = t; }                  // 今向かっている仕事の相手 (諦めた時に避ける)
 
     const float dx = (float)step.x - p.px, dz = (float)step.z - p.pz;
     const float dist = sqrtf(dx * dx + dz * dz);
@@ -1929,39 +1957,99 @@ IVec2 Game::WagonCell(int index) const
     return CellOf(cars[index].x, cars[index].z);
 }
 
-// 線路の先端から、ゴールへ向かって次に置きたいマス。
-//   先端の上下左右のうち、ゴールの入口までの距離が一番短いマス。距離は 前 (x 方向) を kCpuForwardWeight 倍で見るので、
-//   迂回した後も、ゴールの列に向かって 前 (+x) に進む。
-//   置けないマス (木・岩・水・壊れない岩) は、片付ける・橋を架ける手間の分だけ距離を足す
-//   (橋の手間は迂回より小さいので、前が水なら迂回せずに橋を架ける。木・岩は迂回できるなら迂回する)
+// 線路の先端からゴール駅の入口までの道筋を探して、次に線路を置くマスを返す。
+//   マスごとの手間を 1 + (木・岩 = kCpuClearCost / 水 = kCpuBridgeCost / 壊れない岩 = kCpuHardRockCost) として、
+//   手間の合計が最小の道筋を探す (ダイクストラ法)。すでに線路があるマス・建物・柵は通らない。
+//   ゴールまでの道全体を見て決めるので、行き止まりに入り込まず、迂回した後も ゴールへ向かって進む。
+//   道筋が無ければ false
 bool Game::ForwardCell(IVec2& out) const
 {
     if (path_.empty()) return false;
-    const IVec2 end = path_.back();
-    const IVec2 goal = { W - 1, cfg::kRailRow };
-    bool found = false;
-    int bestScore = std::numeric_limits<int>::max();
-    for (const IVec2& d : kNeighbors) {
-        const IVec2 n = { end.x + d.x, end.z + d.z };
-        if (!InBounds(n) || onPath_[n.z][n.x]) continue;
-        const Tile t = map_[n.z][n.x];
-        if (t == Tile::Building || t == Tile::Fence) continue;
-        int score = cfg::kCpuForwardWeight * std::abs(goal.x - n.x) + std::abs(goal.z - n.z);
-        if (t == Tile::Tree || t == Tile::Rock) score += cfg::kCpuClearCost;
-        else if (t == Tile::Water)              score += cfg::kCpuBridgeCost;
-        else if (t == Tile::HardRock)           score += cfg::kCpuHardRockCost;
-        if (!found || score < bestScore || (score == bestScore && n.x > out.x)) {     // 同点なら 前 (+x) を選ぶ
-            bestScore = score; out = n; found = true;
+    const IVec2 start = path_.back();
+    constexpr int kInf = std::numeric_limits<int>::max() / 2;
+    int dist[H][W];
+    int parent[H][W];
+    for (int z = 0; z < H; ++z) for (int x = 0; x < W; ++x) { dist[z][x] = kInf; parent[z][x] = -1; }
+    const int startIdx = start.z * W + start.x;
+    dist[start.z][start.x] = 0;
+
+    typedef std::pair<int, int> Entry;                               // (ここまでの手間, マスの番号)
+    std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> open;
+    open.push({ 0, startIdx });
+    while (!open.empty()) {
+        const Entry e = open.top();
+        open.pop();
+        const IVec2 c = { e.second % W, e.second / W };
+        if (e.first > dist[c.z][c.x]) continue;                      // 古い記録
+        if (IsGoal(c)) {                                             // ゴールに着いた → 道筋をたどって、先端の次のマスを求める
+            int cell = e.second;
+            while (parent[cell / W][cell % W] != startIdx) {
+                cell = parent[cell / W][cell % W];
+                if (cell < 0) return false;
+            }
+            out = { cell % W, cell / W };
+            return true;
+        }
+        for (const IVec2& d : kNeighbors) {
+            const IVec2 n = { c.x + d.x, c.z + d.z };
+            if (!InBounds(n) || onPath_[n.z][n.x]) continue;
+            const Tile t = map_[n.z][n.x];
+            if (t == Tile::Building || t == Tile::Fence) continue;
+            int step = 1;
+            if (t == Tile::Tree || t == Tile::Rock) step += cfg::kCpuClearCost;
+            else if (t == Tile::Water)              step += cfg::kCpuBridgeCost;
+            else if (t == Tile::HardRock)           step += cfg::kCpuHardRockCost;
+            const int nd = e.first + step;
+            if (nd < dist[n.z][n.x]) {
+                dist[n.z][n.x] = nd;
+                parent[n.z][n.x] = e.second;
+                open.push({ nd, n.z * W + n.x });
+            }
         }
     }
-    return found;
+    return false;
 }
 
-Input Game::ThinkCpu(int idx)
+// CPU の入力を決める。仕事を続けられない状態が続いたら、持っている物を落として、次の仕事を探す
+//   ・仕事が見つからない (行ける所が無い / 道が無い) 状態が続く
+//   ・動こうとしているのに 進めない (何かに引っかかった) 状態が続く
+//   諦める時は、向かっていた相手と、落とした物を しばらく避けるので、同じ仕事を繰り返さない
+Input Game::ThinkCpu(int idx, float dt)
 {
     Input in;
     Player& p = players_[idx];
-    if (p.role == CpuRole::Worker) ThinkWorker(p, in);
+    for (int k = 0; k < cfg::kCpuBanSlots; ++k) p.cpuBanTime[k] = std::max(0.0f, p.cpuBanTime[k] - dt);
+
+    bool hasJob = false;
+    if (p.role == CpuRole::Worker) hasJob = ThinkWorker(p, in);
+
+    const float moved = sqrtf((p.px - p.cpuLastX) * (p.px - p.cpuLastX) + (p.pz - p.cpuLastZ) * (p.pz - p.cpuLastZ));
+    p.cpuLastX = p.px; p.cpuLastZ = p.pz;
+    const bool wantsMove = (in.moveX != 0.0f || in.moveZ != 0.0f);
+    const bool stuck = wantsMove && moved < cfg::kCpuStuckSpeed * dt;
+    p.cpuStuck = stuck ? p.cpuStuck + dt : 0.0f;
+    p.cpuIdle  = hasJob ? 0.0f : p.cpuIdle + dt;
+
+    const bool giveUpMoving = p.cpuStuck >= cfg::kCpuGiveUpSeconds;
+    const bool giveUpIdle   = p.cpuIdle  >= cfg::kCpuGiveUpSeconds && p.held.item != Item::None;
+    if (giveUpMoving || giveUpIdle) {
+        CpuBan(p, p.cpuLastTarget);                                  // 向かっていた相手を しばらく避ける
+        in = Input();                                                // 今の動きは やめる
+        if (p.held.item != Item::None) {                             // 落とせる向き (歩けて、何も落ちていないマス) を向いて落とす
+            const IVec2 cell = CellOf(p.px, p.pz);
+            for (const IVec2& d : kNeighbors) {
+                const IVec2 n = { cell.x + d.x, cell.z + d.z };
+                if (!WalkableCell(n) || onPath_[n.z][n.x] || FindGroundItem(n) >= 0) continue;
+                in.faceX = d.x; in.faceZ = d.z;
+                CpuBan(p, n);                                        // 落とした物を すぐ拾い直さない
+                break;
+            }
+            in.drop = true;
+        }
+        p.cpuStuck = 0.0f;
+        p.cpuIdle = 0.0f;
+        p.cpuTimer = cfg::kCpuActionInterval;
+    }
     return in;
 }
 
@@ -2010,7 +2098,7 @@ bool Game::CpuPlaceAt(Player& p, Input& in, IVec2 target)
     return go != CpuGo::NoRoute;
 }
 
-// want (木 / 鉄) の 木・岩 の隣まで歩いて、採取する。forced があれば その1マスだけを対象にする
+// want (木 / 鉄) の 木・岩 の隣まで歩いて、採取する。forced があれば その1マスだけを対象にする (避けている相手は選ばない)
 bool Game::CpuMine(Player& p, Input& in, Item want, const IVec2* forced)
 {
     const Tile wantTile = (want == Item::Wood) ? Tile::Tree : Tile::Rock;
@@ -2018,7 +2106,7 @@ bool Game::CpuMine(Player& p, Input& in, Item want, const IVec2* forced)
         if (!WalkableCell(c)) return false;
         for (const IVec2& d : kNeighbors) {
             const IVec2 n = { c.x + d.x, c.z + d.z };
-            if (!InBounds(n) || map_[n.z][n.x] != wantTile) continue;
+            if (!InBounds(n) || map_[n.z][n.x] != wantTile || CpuBanned(p, n)) continue;
             if (forced && (n.x != forced->x || n.z != forced->z)) continue;
             t = n;
             return true;
@@ -2030,14 +2118,14 @@ bool Game::CpuMine(Player& p, Input& in, Item want, const IVec2* forced)
     return go != CpuGo::NoRoute;
 }
 
-// 地面に落ちている item の山の隣まで歩いて、拾う
+// 地面に落ちている item の山の隣まで歩いて、拾う (避けている山は選ばない)
 bool Game::CpuPickUpGround(Player& p, Input& in, Item item)
 {
     auto isStand = [&](IVec2 c, IVec2& t) {
         if (!WalkableCell(c)) return false;
         for (const IVec2& d : kNeighbors) {
             const IVec2 n = { c.x + d.x, c.z + d.z };
-            if (!InBounds(n)) continue;
+            if (!InBounds(n) || CpuBanned(p, n)) continue;
             const int gi = FindGroundItem(n);
             if (gi < 0 || groundItems_[gi].stack.item != item) continue;
             t = n;
@@ -2050,15 +2138,16 @@ bool Game::CpuPickUpGround(Player& p, Input& in, Item item)
     return go != CpuGo::NoRoute;
 }
 
-// 作業: 状況を見て 採掘・線路の敷設・橋 を切り替える。
+// 作業: 状況を見て 採掘・線路の敷設・橋・落とし物の回収 を切り替える。仕事があれば true (無ければ false)
 //   ・線路がゴールまで繋がったら 何もしない (これ以上、線路を置かない)
-//   ・線路を持っていれば、線路の先端の次のマスに置く。ふさがっていたら 地面に置いて、先に片付ける
-//   ・次のマスが水なら、木を集めて 橋を架ける。木・岩なら 掘って片付ける
-//   ・置ける所があって線路が出来ていれば、レール作成車両から取り出す
+//   ・次に線路を置くマスは、ゴールまでの道筋の探索 (ForwardCell) で決める
+//   ・線路を持っていれば、そのマスに置く。ふさがっていたら 地面に置いて、先に片付ける
+//   ・そのマスが水なら、木を集めて 橋を架ける。木・岩なら 掘って片付ける
+//   ・置ける所があって線路が出来ていれば、レール作成車両から取り出す。地面に落ちている線路・木・鉄も拾う
 //   ・線路の材料が足りない時は、木と鉄を掘って貨物車両に預ける (貨物の少ない方から)
-void Game::ThinkWorker(Player& p, Input& in)
+bool Game::ThinkWorker(Player& p, Input& in)
 {
-    if (path_.empty() || IsGoal(path_.back())) return;               // ゴールまで繋がった後は何もしない
+    if (path_.empty() || IsGoal(path_.back())) return false;         // ゴールまで繋がった後は仕事なし
 
     const Item holding = p.held.item;
     const int cap = CarryMax(PlayerIndex(p));
@@ -2077,37 +2166,44 @@ void Game::ThinkWorker(Player& p, Input& in)
 
     // 1) 線路を持っている: 置ける所があれば置く。ふさがっていたら 地面に置いて、先に片付ける
     if (holding == Item::Track) {
-        if (isPlaceable) CpuPlaceAt(p, in, target);
-        else             drop();
-        return;
+        if (isPlaceable) {
+            if (CpuPlaceAt(p, in, target)) return true;
+            return !InCpuView(target);                               // 置く場所が まだ範囲の外 (線路が列車より先に伸びすぎ) なら、列車が近づくまで待つ
+        }
+        drop();
+        return true;
     }
-    if (holding == Item::Dynamite) { drop(); return; }               // 使わない物は置く
+    if (holding == Item::Dynamite) { drop(); return true; }          // 使わない物は置く
 
     // 2) 木・鉄を持っている
     if (holding == Item::Wood || holding == Item::Iron) {
         const bool canCarryMore = p.held.count < cap;
-        if (isWater && holding == Item::Wood && p.held.count >= cfg::kWoodPerBridge && CpuPlaceAt(p, in, target)) return;   // 橋を架ける
+        if (isWater && holding == Item::Wood && p.held.count >= cfg::kWoodPerBridge && CpuPlaceAt(p, in, target)) return true;   // 橋を架ける
         if (isObstacle && canCarryMore) {                            // 前をふさぐ物が同じ種類なら、そのまま掘る
             const Item need = (tile == Tile::Tree) ? Item::Wood : Item::Iron;
-            if (holding == need && CpuMine(p, in, need, &target)) return;
+            if (holding == need && CpuMine(p, in, need, &target)) return true;
         }
-        if (isWater && holding == Item::Wood && canCarryMore && CpuMine(p, in, Item::Wood, nullptr)) return;   // 橋に使う木を集める
-        if (!canCarryMore || !existsInView(tileOf(holding))) { CpuDeposit(p, in); return; }                   // 手がいっぱい / もう掘れない: 預ける
-        CpuMine(p, in, holding, nullptr);                            // まだ持てる: 同じ種類を掘る
-        return;
+        if (isWater && holding == Item::Wood && canCarryMore && CpuMine(p, in, Item::Wood, nullptr)) return true;   // 橋に使う木を集める
+        if (canCarryMore && CpuPickUpGround(p, in, holding)) return true;                                          // 落ちている同じ物を拾う
+        if (!canCarryMore || !existsInView(tileOf(holding))) return CpuDeposit(p, in);                            // 手がいっぱい / もう掘れない: 預ける
+        return CpuMine(p, in, holding, nullptr);                     // まだ持てる: 同じ種類を掘る
     }
 
     // 3) 手ぶら
-    if (isObstacle && CpuMine(p, in, (tile == Tile::Tree) ? Item::Wood : Item::Iron, &target)) return;   // 前をふさぐ木・岩を片付ける
-    if (isWater && CpuMine(p, in, Item::Wood, nullptr)) return;                                          // 橋のための木を取りに行く
+    if (isObstacle && CpuMine(p, in, (tile == Tile::Tree) ? Item::Wood : Item::Iron, &target)) return true;   // 前をふさぐ木・岩を片付ける
+    if (isWater && CpuMine(p, in, Item::Wood, nullptr)) return true;                                          // 橋のための木を取りに行く
     if (isPlaceable) {
-        if (crafterTracks_ > 0 && CpuTakeFromWagon(p, in, Wagon::Crafter)) return;                       // 出来た線路を取りに行く
-        if (CpuPickUpGround(p, in, Item::Track)) return;                                                 // 地面に置いた線路を拾い直す
+        if (crafterTracks_ > 0 && CpuTakeFromWagon(p, in, Wagon::Crafter)) return true;                       // 出来た線路を取りに行く
+        if (CpuPickUpGround(p, in, Item::Track)) return true;                                                 // 落ちている線路を拾う
     }
+    const Item first  = (cargoWood_ <= cargoIron_) ? Item::Wood : Item::Iron;                                 // 貨物の少ない方を先に
+    const Item second = (first == Item::Wood) ? Item::Iron : Item::Wood;
+    if (CpuPickUpGround(p, in, first) || CpuPickUpGround(p, in, second)) return true;                         // 落ちている 木・鉄 を拾う
     // 4) 線路の材料を集める: 貨物の少ない方 (木か鉄) を掘る
-    Item want = (cargoWood_ <= cargoIron_) ? Item::Wood : Item::Iron;
-    if (!existsInView(tileOf(want))) want = (want == Item::Wood) ? Item::Iron : Item::Wood;
-    if (existsInView(tileOf(want))) CpuMine(p, in, want, nullptr);
+    Item want = first;
+    if (!existsInView(tileOf(want))) want = second;
+    if (existsInView(tileOf(want))) return CpuMine(p, in, want, nullptr);
+    return false;
 }
 
 // ---------------------------------------------------------------------------

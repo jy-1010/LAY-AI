@@ -212,6 +212,12 @@ private:
         bool  cpu = false;                  // CPU か
         CpuRole role = CpuRole::None;       // CPU の役割
         float cpuTimer = 0;                 // CPU が次に動作するまでの待ち時間
+        float cpuIdle = 0;                  // CPU が「仕事が見つからない」状態が続いている時間
+        float cpuStuck = 0;                 // CPU が「動こうとしても進めない」状態が続いている時間
+        float cpuLastX = 0, cpuLastZ = 0;   // 前フレームの位置 (進めているかの判定用)
+        IVec2 cpuLastTarget = { -1, -1 };   // 今向かっている仕事の相手のマス (諦めた時に避ける)
+        IVec2 cpuBan[cfg::kCpuBanSlots] = {};         // 諦めて、しばらく避ける相手のマス
+        float cpuBanTime[cfg::kCpuBanSlots] = {};     // その残り時間 (0 以下 = 避けない)
     };
 
     // --- ステージ生成 ---
@@ -255,22 +261,24 @@ private:
     // --- CPU プレイヤー (人が足りない時の助っ人。決まった単純な動きを繰り返す) ---
     //   CPU はカメラに映る範囲の中の仕事だけをする (複数の CPU が遠くの仕事を取り合って、カメラを引っ張り合わないように)
     enum class CpuGo { NoRoute, Moving, Ready };                     // 立ち位置までの道が無い / 歩いている / 着いて向き終わった
-    Input ThinkCpu(int idx);                                         // CPU の今フレームの入力を決める
-    void  ThinkWorker(Player& p, Input& in);                         // 作業: 採掘・線路の敷設・橋を、状況を見て切り替える
-    bool  CpuMine(Player& p, Input& in, Item want, const IVec2* forced);   // want (木 / 鉄) の木・岩 まで歩いて採取する (仕事があれば true)
+    Input ThinkCpu(int idx, float dt);                               // CPU の今フレームの入力を決める (継続できない時は 持ち物を落として諦める)
+    bool  ThinkWorker(Player& p, Input& in);                         // 作業: 採掘・線路の敷設・橋・落とし物を、状況を見て切り替える (仕事があれば true)
+    bool  CpuMine(Player& p, Input& in, Item want, const IVec2* forced);   // want (木 / 鉄) の木・岩 まで歩いて採取する (行ける所があれば true)
     bool  CpuDeposit(Player& p, Input& in);                          // 貨物車両まで歩いて預ける
     bool  CpuTakeFromWagon(Player& p, Input& in, Wagon type);        // 車両まで歩いて取り出す
     bool  CpuPlaceAt(Player& p, Input& in, IVec2 target);            // target の隣まで歩いて、target に設置 (線路・橋)
     bool  CpuPickUpGround(Player& p, Input& in, Item item);          // 地面に落ちている item の山まで歩いて拾う
+    void  CpuBan(Player& p, IVec2 t);                                // t (仕事の相手) を しばらく避ける
+    bool  CpuBanned(const Player& p, IVec2 t) const;                 // t は避けている相手か
     // isStand(c, t): c が「t に作業できる立ち位置」なら true (t は作業する相手のマス)。そこまで歩き、着いたら t の方を向く
-    CpuGo CpuGoAndFace(const Player& p, const std::function<bool(IVec2, IVec2&)>& isStand, Input& in) const;
-    bool  SearchWalk(IVec2 from, const std::function<bool(IVec2)>& isGoal, IVec2& next) const;   // 幅優先探索で最初の一歩を求める
+    CpuGo CpuGoAndFace(Player& p, const std::function<bool(IVec2, IVec2&)>& isStand, Input& in) const;
+    bool  SearchWalk(IVec2 from, const std::function<bool(IVec2)>& isGoal, IVec2& next, IVec2* goalOut = nullptr) const;   // 幅優先探索で最初の一歩を求める
     bool  WalkableCell(IVec2 c) const;                               // 歩けるマスか
     bool  InCpuView(IVec2 c) const;                                  // CPU が仕事をしてよい範囲 (カメラに映る範囲の内側) か
     IVec2 CellOf(float x, float z) const { return { (int)floorf(x + cfg::kHalf), (int)floorf(z + cfg::kHalf) }; }
     int   FindWagonIndex(Wagon type) const;                          // 連結されている車両の番号 (無ければ -1)
     IVec2 WagonCell(int index) const;                                // その車両がいるマス
-    bool  ForwardCell(IVec2& out) const;                             // 線路の先端から、ゴールへ向かって次に置きたいマス
+    bool  ForwardCell(IVec2& out) const;                             // 線路の先端からゴールまでの道筋 (手間が最小) を探して、次に線路を置くマス
     bool CanPlace(IVec2 c) const;           // 線路を置けるマスか
     // --- 持ち運びと貨車 ---
     bool CanCarry(const Player& p, Item it) const;   // 手が空いている / 同じ種類で持てる数に余裕がある
